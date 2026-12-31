@@ -203,7 +203,11 @@ function Get-Package {
     Invoke-WebRequest $asset.browser_download_url -OutFile $tmp -UseBasicParsing
     $ProgressPreference = $old
     if ($sum) {
-        $expected = ((Invoke-WebRequest $sum.browser_download_url -UseBasicParsing).Content.ToString().Trim() -split '\s+')[0].ToLower()
+        # GitHub envoie ce fichier en binaire : on l'enregistre puis on le lit comme du texte
+        $sumFile = "$tmp.sha256"
+        Invoke-WebRequest $sum.browser_download_url -OutFile $sumFile -UseBasicParsing
+        $expected = ((Get-Content $sumFile -Raw).Trim() -split '\s+')[0].ToLower()
+        Remove-Item $sumFile -Force
         $actual = (Get-FileHash $tmp -Algorithm SHA256).Hash.ToLower()
         if ($expected -ne $actual) { Remove-Item $tmp -Force; throw "Empreinte SHA-256 differente : fichier abime ou modifie. Installation annulee." }
         Say "Empreinte SHA-256 verifiee."
