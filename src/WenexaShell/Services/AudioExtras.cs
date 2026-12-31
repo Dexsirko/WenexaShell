@@ -158,3 +158,23 @@ public static class KeepAwake
         Changed?.Invoke();
     }
 }
+
+/// <summary>Micro par defaut : volume et sourdine.</summary>
+public static class Microphone
+{
+    private static T With<T>(Func<AudioEndpointVolume, T> f, T fallback)
+    {
+        try
+        {
+            using var en = new MMDeviceEnumerator();
+            if (!en.HasDefaultAudioEndpoint(DataFlow.Capture, Role.Communications)) return fallback;
+            using var d = en.GetDefaultAudioEndpoint(DataFlow.Capture, Role.Communications);
+            return f(d.AudioEndpointVolume);
+        }
+        catch { return fallback; }
+    }
+
+    public static bool Present => With(_ => true, false);
+    public static float Volume { get => With(v => v.MasterVolumeLevelScalar, 0f); set => With(v => { v.MasterVolumeLevelScalar = Math.Clamp(value, 0, 1); return 0; }, 0); }
+    public static bool Muted { get => With(v => v.Mute, false); set => With(v => { v.Mute = value; return 0; }, 0); }
+}

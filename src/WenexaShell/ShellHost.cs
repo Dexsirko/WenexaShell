@@ -30,6 +30,14 @@ public sealed class ShellHost : IDisposable
     private SessionWindow? _session;
     private OsdWindow? _osd;
     private SettingsWindow? _settings;
+    private ControlCenterWindow? _control;
+    private readonly Dictionary<string, TopBarWindow> _tops = new();
+    private readonly DispatcherTimer _edge = new() { Interval = TimeSpan.FromMilliseconds(90) };
+    private readonly DispatcherTimer _taskbarGuard = new() { Interval = TimeSpan.FromMilliseconds(250) };
+    private int _edgeRight, _edgeTop, _edgeAway;
+    public KeyboardHook? Keys => _keys;
+    /// <summary>Derniere ecriture de shell.json par le shell lui-meme (les parametres ne se redessinent pas pour rien).</summary>
+    public static DateTime LastSelfWrite { get; private set; }
     private AudioPopup? _audioPopup;
     private List<(string Process, string? Exe)>? _running;
     private DateTime _runningAt;
@@ -58,6 +66,7 @@ public sealed class ShellHost : IDisposable
         _launcher = new LauncherWindow(this);
         _dashboard = new DashboardWindow(this);
         _session = new SessionWindow(this);
+        _control = new ControlCenterWindow(this);
         if (cfg.Osd) _osd = new OsdWindow();
 
         BuildChrome();
@@ -82,6 +91,10 @@ public sealed class ShellHost : IDisposable
 
         _poll.Tick += (_, _) => Poll();
         _poll.Start();
+        _edge.Tick += (_, _) => EdgeWatch();
+        _edge.Start();
+        _taskbarGuard.Tick += (_, _) => Taskbar.Maintain();
+        _taskbarGuard.Start();
         _reloadDebounce.Tick += (_, _) => { _reloadDebounce.Stop(); ReloadConfig(); };
         _displayDebounce.Tick += (_, _) => { _displayDebounce.Stop(); OnDisplaysChanged(); };
         SystemEvents.DisplaySettingsChanged += (_, _) => Application.Current.Dispatcher.BeginInvoke(() => { _displayDebounce.Stop(); _displayDebounce.Start(); });
@@ -114,6 +127,8 @@ public sealed class ShellHost : IDisposable
         var cfg = App.Config;
         foreach (var (b, bar) in _chrome.Values) { b?.Close(); bar?.Close(); }
         _chrome.Clear();
+        foreach (var t in _tops.Values) t.Close();
+        _tops.Clear();
         foreach (var mon in _monitors)
         {
             BorderWindow? border = null;
@@ -131,6 +146,13 @@ public sealed class ShellHost : IDisposable
                 bar.Show();
             }
             _chrome[mon.Device] = (border, bar);
+            if (ShellLayout.TopBar(cfg, mon.Bounds, mon.Scale) != null)
+            {
+                var top = new TopBarWindow(this, mon);
+                top.Show();
+                top.Layout(mon);
+                _tops[mon.Device] = top;
+            }
         }
     }
 
@@ -161,7 +183,9 @@ public sealed class ShellHost : IDisposable
             if (minute != _lastMinute) bar?.UpdateClock();
             bar?.UpdateStatus();
         }
+        foreach (var t in _tops.Values) t.Tick();
         _lastMinute = minute;
+        SeedFavorites();
         Taskbar.Maintain();
         CheckFullscreen();
         // Wallpaper Engine : un nouveau fond animé change les couleurs (thème dynamique)
@@ -239,6 +263,10 @@ public sealed class ShellHost : IDisposable
                 if (fs) { c.Border?.Hide(); c.Bar?.Hide(); }
                 else { c.Border?.Show(); c.Bar?.Show(); c.Border?.RaiseTop(); c.Bar?.RaiseTop(); }
             }
+            if (_tops.TryGetValue(mon.Device, out var top))
+            {
+                if (fs) top.Hide(); else { top.Show(); top.RaiseTop(); }
+            }
         }
     }
 
@@ -271,17 +299,27 @@ public sealed class ShellHost : IDisposable
         if (cfg.LoadError != null) { Notify("Erreur dans shell.json", cfg.LoadError); return; }
         App.Config = cfg;
         if (old.WindowManager.Enabled != cfg.WindowManager.Enabled || old.Osd != cfg.Osd) { Restart(); return; }
-        Theme.Apply(cfg);
-        Taskbar.Apply(cfg.Taskbar);
-        _workBefore.Clear();
-        BuildMonitors();
-        BuildChrome();
-        if (Wm != null) { Wm.SetMonitors(_monitors.ToList()); Wm.ApplyConfig(cfg); }
+        // on ne refait que ce qui a change : les parametres restent fluides
+        static string J(object o) => System.Text.Json.JsonSerializer.Serialize(o, ShellConfig.Json);
+        bool look = J(old.Appearance) != J(cfg.Appearance) || old.Integrations.WallpaperEngine != cfg.Integrations.WallpaperEngine;
+        bool chrome = look || J(old.Bar) != J(cfg.Bar) || J(old.Border) != J(cfg.Border) || J(old.TopBar) != J(cfg.TopBar) || old.Taskbar != cfg.Taskbar;
+        if (look) Theme.Apply(cfg);
+        if (old.Taskbar != cfg.Taskbar) Taskbar.Apply(cfg.Taskbar);
+        if (chrome)
+        {
+            _workBefore.Clear();
+            BuildMonitors();
+            BuildChrome();
+            Wm?.SetMonitors(_monitors.ToList());
+        }
+        else if (J(old.Launcher.Favorites) != J(cfg.Launcher.Favorites))
+            foreach (var (_, bar) in _chrome.Values) bar?.BuildFavorites();
+        if (Wm != null && (chrome || J(old.WindowManager) != J(cfg.WindowManager) || J(old.Integrations) != J(cfg.Integrations))) Wm.ApplyConfig(cfg);
         _keys?.SetBinds(cfg.EffectiveKeybinds, cfg.Launcher.WinKeyOpens ? "launcher.toggle" : null);
         if (_keys != null) _keys.MouseBinds = cfg.WindowManager.MouseBinds && cfg.WindowManager.Enabled;
         if (old.Integrations.WindowsAccent && !cfg.Integrations.WindowsAccent) ThemeSync.RestoreWindows();
-        ThemeSync.Run(force: true);
-        _settings?.Refresh();
+        if (J(old.Integrations) != J(cfg.Integrations)) ThemeSync.Run(force: true);
+        if ((DateTime.UtcNow - LastSelfWrite).TotalSeconds > 2) _settings?.Refresh();
         Log.Info("Configuration rechargee");
     }
 
@@ -313,6 +351,7 @@ public sealed class ShellHost : IDisposable
                 if (last != null) node.Remove(last);
                 node[keys[^1]] = value?.DeepClone();
             }
+            LastSelfWrite = DateTime.UtcNow;
             File.WriteAllText(Paths.ConfigFile, root.ToJsonString(ShellConfig.Json));
         }
         catch (Exception ex) { Log.Error("Ecriture de shell.json", ex); }
@@ -334,6 +373,11 @@ public sealed class ShellHost : IDisposable
                 case "launcher.open": CloseOthers(_launcher); _launcher?.OpenWith(CurrentMonitor(), arg); break;
                 case "dashboard.toggle": CloseOthers(_dashboard); _dashboard?.Toggle(CurrentMonitor()); break;
                 case "session.toggle": CloseOthers(_session); _session?.Toggle(CurrentMonitor()); break;
+                case "controlcenter.toggle":
+                    CloseOthers(_control);
+                    if (_control != null) { _control.OpenedByHover = false; _control.Toggle(CurrentMonitor()); }
+                    break;
+                case "taskbar.peek": Taskbar.Peek(12); break;
 
                 case "window.close": if (Wm != null) Wm.CloseFocused(); else CloseForeground(); break;
                 case "window.float": Wm?.ToggleFloat(); break;
@@ -452,6 +496,8 @@ public sealed class ShellHost : IDisposable
     {
         var app = Apps.Find(appId);
         if (app == null) { Launch.AppId(appId); return; }
+        // Spotify, Discord... ont leur bureau special : le favori l'affiche ou le range (et lance l'appli si besoin)
+        if (Wm != null && SpecialOf(app) is { } special) { Wm.ToggleSpecial(special); return; }
         if (Wm != null)
         {
             var wins = Wm.AllWindows.Where(w => AppIndex.Matches(app, w.Process, w.ExePath)).OrderBy(w => w.Handle.ToInt64()).ToList();
@@ -464,6 +510,96 @@ public sealed class ShellHost : IDisposable
         }
         Apps.Used(app);
         Launch.AppId(app.AppId);
+    }
+
+    /// <summary>Bureau special dont une regle "process:..." correspond a l'appli (Spotify -> music, Discord -> chat).</summary>
+    private static string? SpecialOf(AppEntry app)
+    {
+        static string L(string s) => new(s.ToLowerInvariant().Where(char.IsLetterOrDigit).ToArray());
+        string name = L(app.Name);
+        foreach (var (key, sp) in App.Config.WindowManager.Specials)
+            foreach (var rule in sp.Rules)
+                if (rule.StartsWith("process:", StringComparison.OrdinalIgnoreCase) && L(rule[8..]) is { Length: >= 3 } proc && name.StartsWith(proc))
+                    return key;
+        return null;
+    }
+
+    /// <summary>Premier lancement : epingle les applis courantes deja installees (Spotify, Discord, navigateur...).</summary>
+    private void SeedFavorites()
+    {
+        var cfg = App.Config;
+        if (cfg.Launcher.FavoritesSeeded || Apps.Apps.Count == 0) return;
+        cfg.Launcher.FavoritesSeeded = true;
+        if (cfg.Launcher.Favorites.Count > 0) { SetConfig(("launcher.favoritesSeeded", true)); return; }
+        string[] wanted = ["Explorateur de fichiers", "File Explorer", "Terminal", "Brave", "Google Chrome", "Firefox", "Microsoft Edge", "Spotify", "Discord", "Visual Studio Code", "IntelliJ IDEA", "Steam"];
+        var picks = new List<string>();
+        bool browser = false;
+        foreach (var w in wanted)
+        {
+            var a = Apps.Apps.FirstOrDefault(x => x.Name.Equals(w, StringComparison.OrdinalIgnoreCase))
+                    ?? (w == "IntelliJ IDEA" ? Apps.Apps.FirstOrDefault(x => x.Name.StartsWith("IntelliJ IDEA", StringComparison.OrdinalIgnoreCase)) : null);
+            if (a == null || picks.Contains(a.AppId)) continue;
+            bool isBrowser = w is "Brave" or "Google Chrome" or "Firefox" or "Microsoft Edge";
+            if (isBrowser && browser) continue;
+            browser |= isBrowser;
+            if (w == "File Explorer" && picks.Count > 0) continue;
+            picks.Add(a.AppId);
+        }
+        cfg.Launcher.Favorites = picks;
+        SetConfig(("launcher.favorites", new JsonArray(picks.Select(x => (JsonNode?)JsonValue.Create(x)).ToArray())), ("launcher.favoritesSeeded", true));
+        foreach (var (_, bar) in _chrome.Values) bar?.BuildFavorites();
+        Log.Info($"Favoris de depart : {picks.Count}");
+    }
+
+    /// <summary>
+    /// Bords de l'ecran, comme Caelestia : souris contre le bord droit = reglages rapides, contre le haut = tableau de bord.
+    /// Un panneau ouvert ainsi se referme quand la souris s'en va.
+    /// </summary>
+    private void EdgeWatch()
+    {
+        if (!App.Config.EdgeHover || _disposed) return;
+        Native.GetCursorPos(out var p);
+        if (Native.GetAsyncKeyState(0x01) < 0 || Native.GetAsyncKeyState(0x02) < 0) { _edgeRight = _edgeTop = 0; return; }
+        var hm = Native.MonitorFromPoint(p, Native.MONITOR_DEFAULTTONEAREST);
+        var mon = _monitors.FirstOrDefault(m => m.Handle == hm);
+        if (mon == null || mon.FullscreenApp) { _edgeRight = _edgeTop = 0; return; }
+        var b = Native.Monitors().FirstOrDefault(m => m.Handle == hm).Bounds;
+        int h = b.Bottom - b.Top, w = b.Right - b.Left;
+
+        bool atRight = p.X >= b.Right - 2 && p.Y > b.Top + h * 0.2 && p.Y < b.Bottom - h * 0.2;
+        bool atTop = p.Y <= b.Top + 1 && p.X > b.Left + w * 0.3 && p.X < b.Right - w * 0.3;
+        _edgeRight = atRight ? _edgeRight + 1 : 0;
+        _edgeTop = atTop ? _edgeTop + 1 : 0;
+
+        if (_edgeRight == 3 && _control is { IsOpen: false })
+        {
+            CloseOthers(_control);
+            _control.Open(mon);
+            _control.OpenedByHover = true;
+        }
+        if (_edgeTop == 4 && _dashboard is { IsOpen: false } && _launcher?.IsOpen != true) { CloseOthers(_dashboard); _dashboard.Open(mon); _hoverDashboard = true; }
+
+        // refermer ce qui a ete ouvert au survol quand la souris s'eloigne
+        bool away = false;
+        if (_control is { IsOpen: true, OpenedByHover: true }) away |= !Near(_control, p);
+        if (_hoverDashboard && _dashboard is { IsOpen: true }) away |= !Near(_dashboard, p);
+        else _hoverDashboard = false;
+        _edgeAway = away ? _edgeAway + 1 : 0;
+        if (_edgeAway >= 6)
+        {
+            if (_control is { IsOpen: true, OpenedByHover: true }) _control.Close(true);
+            if (_hoverDashboard) { _dashboard?.Close(true); _hoverDashboard = false; }
+            _edgeAway = 0;
+        }
+    }
+
+    private bool _hoverDashboard;
+
+    private static bool Near(ShellWindow w, Native.POINT p)
+    {
+        Native.GetWindowRect(w.Handle, out var r);
+        const int m = 40;
+        return p.X >= r.Left - m && p.X <= r.Right + m && p.Y >= r.Top - m && p.Y <= r.Bottom + m;
     }
 
     private void OpenAudioPopup()
@@ -497,7 +633,7 @@ public sealed class ShellHost : IDisposable
 
     private void CloseOthers(PanelWindow? keep)
     {
-        foreach (var p in new PanelWindow?[] { _launcher, _dashboard, _session })
+        foreach (var p in new PanelWindow?[] { _launcher, _dashboard, _session, _control })
             if (p != null && p != keep && p.IsOpen) p.Close(animated: false);
         if (keep != null) _audioPopup?.Close2();
     }
@@ -602,7 +738,8 @@ public sealed class ShellHost : IDisposable
         Step("minuteur", () => _poll.Stop());
         Step("clavier", () => _keys?.Dispose());
         Step("fenetres", () => Wm?.Dispose());
-        Step("barres", () => { foreach (var (_, bar) in _chrome.Values) bar?.RemoveAppBar(); });
+        Step("barres", () => { foreach (var (_, bar) in _chrome.Values) bar?.RemoveAppBar(); foreach (var t in _tops.Values) t.RemoveAppBar(); });
+        Step("bords", () => { _edge.Stop(); _taskbarGuard.Stop(); });
         Step("barre des taches", Taskbar.Restore);
         Step("audio", () => Audio?.Dispose());
         Step("eveil", () => KeepAwake.Set(false));

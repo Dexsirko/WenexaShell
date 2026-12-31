@@ -19,11 +19,13 @@ Un seul programme, léger, réécrit de zéro en C# pour Windows.
 | **Fenêtres en tuiles** | Disposition *dwindle* (comme Hyprland) ou *master*, espaces réglables, animations. `Win` + clic pour déplacer, `Win` + clic droit pour redimensionner. |
 | **10 bureaux + bureaux spéciaux** | `Win + 1…0` pour changer. Bureaux spéciaux par-dessus l'écran comme sur Hyprland : musique (`Win + M`), Discord (`Win + D`), terminal déroulant (`Win + ²`). |
 | **Paramètres** | Une vraie fenêtre de réglages (`Win + Alt + S`) : préréglages d'apparence, barre, fenêtres, raccourcis modifiables en un clic, favoris, intégrations. Plus besoin d'ouvrir `shell.json`. |
+| **Barre du haut** | Musique en cours avec boutons, date, météo, processeur, mémoire, réseau. Molette = volume. |
+| **Réglages rapides** | Panneau à droite (`Win + A` ou souris contre le bord droit) : volume, micro, sortie audio, Wi-Fi, Bluetooth, rester éveillé, mode sombre, capture, musique. |
 | **Raccourcis Hyprland** | Préréglage *Hyprland* par défaut (`Win + Q` terminal, `Win + C` fermer, `Win + V` flottante…) ou *Wenexa*. |
 | **Barre** | Logo, bureaux (points ou numéros), **favoris** avec un point sous les applis ouvertes, fenêtre active, visualiseur audio, son, réseau, batterie, horloge. |
 | **Favoris** | Épingle tes applis (`Ctrl + P` dans le lanceur) : elles s'affichent dans la barre et en tête du lanceur. Clic = retrouver la fenêtre ouverte ou lancer l'appli. |
 | **Son** | Clic sur l'icône du son : volume et choix de la sortie (haut-parleurs, casque…). Visualiseur façon *cava* dans la barre et le tableau de bord. |
-| **Thème partout** | Les couleurs du shell s'appliquent aux barres de titre, à l'accent de Windows (menu Démarrer, Paramètres), au Terminal, à Spotify (Spicetify) et à Discord (Vencord / BetterDiscord). |
+| **Thème partout** | Les couleurs du shell s'appliquent aux barres de titre, à l'accent de Windows (menu Démarrer, Paramètres), au Terminal, à Spotify (Spicetify), à Discord (Vencord / BetterDiscord), à VS Code, à IntelliJ (et autres IDE JetBrains) et à l'Explorateur (mode sombre, fond Mica). |
 | **Wallpaper Engine** | Les couleurs suivent aussi ton fond animé ; les fonds Wallpaper Engine sont dans `>wallpaper`. |
 | **Terminal Wenexa** | En un clic : police Nerd Font, invite Starship aux couleurs du thème, fastfetch, suggestions PowerShell. |
 | **Cadre arrondi** | Le contour de l'écran signature de Caelestia ; les panneaux en sortent avec des raccords arrondis. |
@@ -42,7 +44,7 @@ Tu choisis jusqu'où aller ; chaque niveau inclut les précédents, et tout est 
 |---|---|
 | **1 · Thème** | Mode sombre, transparence Windows, dossier `Images\Wallpapers`, thème du Terminal Windows |
 | **2 · Shell** | Barre, cadre, lanceur, tableau de bord, lancement au démarrage (tes fenêtres restent libres) |
-| **3 · Tuiles** | Gestion des fenêtres en tuiles, 10 bureaux, barre des tâches masquée |
+| **3 · Tuiles** | Gestion des fenêtres en tuiles, 10 bureaux, barre des tâches Windows cachée |
 | **4 · Optimiser** | Réglages de performance de ton compte : mode jeu, menus plus rapides, pubs coupées… |
 
 1. Télécharge le dépôt : bouton vert **Code → Download ZIP**, puis décompresse-le.
@@ -69,6 +71,7 @@ powershell -ExecutionPolicy Bypass -File .\uninstall.ps1
 | `Win + N` | Tableau de bord |
 | `Win + Échap` | Menu d'alimentation |
 | `Win + Alt + S` | Paramètres |
+| `Win + A` | Réglages rapides |
 | `Win + 1…0` | Aller au bureau 1…10 |
 | `Win + Maj + 1…0` / `Win + Alt + 1…0` | Envoyer la fenêtre sur un bureau (en la suivant / sans la suivre) |
 | `Win + ← ↑ → ↓` | Changer de fenêtre |

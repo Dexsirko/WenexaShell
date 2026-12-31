@@ -99,7 +99,8 @@ public sealed class WindowManagerConfig
     public List<string> Ignore { get; set; } = [];
     /// <summary>Fenetres laissees flottantes.</summary>
     public List<string> Float { get; set; } = ["title:Calculatrice", "title:Calculator", "process:Taskmgr", "class:#32770", "class:OperationStatusWindow",
-        "title:Discord Updater", "title:Picture-in-Picture", "title:Incrustation vid\u00e9o"];
+        "title:Discord Updater", "title:Picture-in-Picture", "title:Incrustation vid\u00e9o",
+        "class:SunAwtDialog", "title:splash", "title:Welcome to IntelliJ IDEA", "title:Bienvenue dans IntelliJ IDEA"];
     /// <summary>Win + clic gauche glisse une fenetre, Win + clic droit la redimensionne, Win + molette change de bureau.</summary>
     public bool MouseBinds { get; set; } = true;
     /// <summary>
@@ -124,7 +125,7 @@ public sealed class SpecialConfig
 public sealed class IntegrationsConfig
 {
     /// <summary>Couleur d'accent de Windows (menu Demarrer, barre des taches, Parametres, Explorateur) tiree du theme.</summary>
-    public bool WindowsAccent { get; set; } = false;
+    public bool WindowsAccent { get; set; } = true;
     /// <summary>Barres de titre des fenetres aux couleurs du theme (Windows 11).</summary>
     public bool TitleBars { get; set; } = true;
     /// <summary>Palette "Wenexa" du Terminal Windows mise a jour avec le theme.</summary>
@@ -135,6 +136,22 @@ public sealed class IntegrationsConfig
     public bool Discord { get; set; } = false;
     /// <summary>Couleurs tirees du fond anime de Wallpaper Engine quand il tourne.</summary>
     public bool WallpaperEngine { get; set; } = true;
+    /// <summary>Theme "Wenexa" pour VS Code (extension locale, mise a jour avec le theme).</summary>
+    public bool VsCode { get; set; } = true;
+    /// <summary>Jeu de couleurs "Wenexa" pour les IDE JetBrains (IntelliJ, PyCharm, Rider...).</summary>
+    public bool JetBrains { get; set; } = true;
+    /// <summary>Explorateur de fichiers : mode sombre / clair et fond translucide aux couleurs du theme.</summary>
+    public bool Explorer { get; set; } = true;
+}
+
+public sealed class TopBarConfig
+{
+    /// <summary>Barre d'informations en haut de l'ecran (musique, date, meteo, performances).</summary>
+    public bool Enabled { get; set; } = true;
+    public int Size { get; set; } = 34;
+    public bool ShowMedia { get; set; } = true;
+    public bool ShowWeather { get; set; } = true;
+    public bool ShowStats { get; set; } = true;
 }
 
 public sealed class LauncherConfig
@@ -145,6 +162,8 @@ public sealed class LauncherConfig
     public List<string> Hidden { get; set; } = [];
     /// <summary>Applis epinglees (identifiants du menu Demarrer). Ctrl+P dans le lanceur pour epingler.</summary>
     public List<string> Favorites { get; set; } = [];
+    /// <summary>Vrai quand les favoris de depart (Spotify, Discord, navigateur...) ont ete proposes.</summary>
+    public bool FavoritesSeeded { get; set; }
 }
 
 public sealed class DashboardConfig
@@ -173,7 +192,10 @@ public sealed class ShellConfig
     public BorderConfig Border { get; set; } = new();
     public WindowManagerConfig WindowManager { get; set; } = new();
     /// <summary>keep (garder), autohide (masquer automatiquement) ou hide (cacher).</summary>
-    public string Taskbar { get; set; } = "autohide";
+    public string Taskbar { get; set; } = "hide";
+    public TopBarConfig TopBar { get; set; } = new();
+    /// <summary>Souris contre le bord droit : panneau de reglages ; contre le haut : tableau de bord (comme Caelestia).</summary>
+    public bool EdgeHover { get; set; } = true;
     public LauncherConfig Launcher { get; set; } = new();
     public DashboardConfig Dashboard { get; set; } = new();
     public bool Osd { get; set; } = true;
@@ -222,6 +244,7 @@ public sealed class ShellConfig
             ["Win+N"] = "dashboard.toggle",
             ["Win+Escape"] = "session.toggle",
             ["Win+Alt+S"] = "settings.open",
+            ["Win+A"] = "controlcenter.toggle",
             ["Win+Shift+M"] = "volume mute",
             ["Ctrl+Win+Space"] = "media playpause",
             ["Ctrl+Win+OemPlus"] = "media next",
@@ -318,6 +341,7 @@ public sealed class ShellConfig
         Appearance.Transparency = Math.Clamp(Appearance.Transparency, 0.5, 1);
         Appearance.AnimationScale = Math.Clamp(Appearance.AnimationScale, 0, 3);
         Bar.Size = Math.Clamp(Bar.Size, 28, 96);
+        TopBar.Size = Math.Clamp(TopBar.Size, 24, 64);
         Bar.Workspaces = Math.Clamp(Bar.Workspaces, 1, 10);
         Border.Thickness = Math.Clamp(Border.Thickness, 0, 40);
         WindowManager.SplitRatio = Math.Clamp(WindowManager.SplitRatio, 0.1, 0.9);

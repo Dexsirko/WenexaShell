@@ -1,6 +1,17 @@
 # Feuille de route
 
-## v0.2 (actuelle)
+## v0.3 (actuelle)
+- [x] Barre d'informations en haut (musique, date, météo, performances)
+- [x] Réglages rapides à droite (son, micro, sorties audio, tuiles, musique), ouverts par `Win+A` ou la souris contre le bord
+- [x] Paramètres fluides (onglets, transitions, pas de rechargement complet) ; page des raccourcis refaite avec enregistrement au clavier
+- [x] Lanceur : `>fond` et `>theme` restent ouverts pour essayer plusieurs choix
+- [x] Barre des tâches Windows cachée par défaut
+- [x] Fenêtres Chromium (Spotify, Discord, VS Code) recadrées quand elles changent de taille toutes seules
+- [x] Favoris Spotify / Discord qui ouvrent leur bureau spécial ; favoris de départ
+- [x] Thèmes VS Code et IntelliJ / JetBrains, Explorateur sombre avec fond Mica
+- [x] Profil PowerShell compatible Windows PowerShell 5.1, scripts autorisés pour le profil
+
+## v0.2
 - [x] Arrondis corrigés (vraies capsules), application Paramètres de Windows qui s'affiche correctement
 - [x] Fenêtre de paramètres complète, préréglages d'apparence
 - [x] Préréglage de raccourcis Hyprland, raccourcis modifiables en un clic
@@ -22,6 +33,6 @@
 - [ ] Centre de notifications (reprendre les notifications Windows)
 - [ ] Icônes de la zone de notification (Discord, Steam…) dans la barre
 - [ ] Paroles synchronisées dans le tableau de bord (LRCLIB)
-- [ ] Wi-Fi et Bluetooth dans un menu de la barre
+- [ ] Liste des réseaux Wi-Fi et appareils Bluetooth dans les réglages rapides
 - [ ] Indicateur de luminosité (PC portables)
 - [ ] Mise à jour automatique depuis les Releases

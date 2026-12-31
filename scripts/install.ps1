@@ -233,7 +233,7 @@ function Install-Shell([bool]$tiling) {
 
     if ($tiling) {
         Step "Niveau 3 : fenetres en tuiles"
-        Set-ShellConfig @{ 'windowManager.enabled' = $true; 'taskbar' = 'autohide' }
+        Set-ShellConfig @{ 'windowManager.enabled' = $true; 'taskbar' = 'hide' }
         Say "Tuiles activees, barre des taches masquee (elle revient si tu vas en bas de l'ecran)."
     } else {
         Set-ShellConfig @{ 'windowManager.enabled' = $false; 'taskbar' = 'keep' }

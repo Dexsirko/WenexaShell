@@ -51,7 +51,8 @@ public sealed class SettingsWindow : Window
         SetResourceReference(ForegroundProperty, "OnSurface");
         using (var s = Application.GetResourceStream(new Uri("pack://application:,,,/Assets/wenexa.ico")).Stream)
             Icon = System.Windows.Media.Imaging.BitmapFrame.Create(s, System.Windows.Media.Imaging.BitmapCreateOptions.None, System.Windows.Media.Imaging.BitmapCacheOption.OnLoad);
-        PreviewKeyDown += (_, e) => { if (e.Key == Key.Escape && Keyboard.FocusedElement is not TextBox) Close(); };
+        PreviewKeyDown += (_, e) => { if (e.Key == Key.Escape && Keyboard.FocusedElement is not TextBox && _recording == null) Close(); };
+        Closed += (_, _) => StopRecording();
 
         // colonne de gauche
         var logo = new StackPanel { Orientation = Orientation.Horizontal, Margin = new Thickness(10, 4, 0, 6) };
@@ -71,8 +72,10 @@ public sealed class SettingsWindow : Window
         DockPanel.SetDock(close, Dock.Right);
         head.Children.Add(close);
         head.Children.Add(_pageTitle);
-        head.MouseLeftButtonDown += (_, e) => { if (e.ClickCount == 1) DragMove(); };
-        side.MouseLeftButtonDown += (_, e) => { if (e.OriginalSource is Border or DockPanel or StackPanel) DragMove(); };
+        head.MouseLeftButtonDown += (_, e) => { if (e.ClickCount == 1 && e.OriginalSource is not TextBlock { Parent: Button }) DragMove(); };
+        // seulement le logo et le fond de la colonne : un clic sur un onglet doit rester un clic
+        logo.Background = Brushes.Transparent;
+        logo.MouseLeftButtonDown += (_, _) => DragMove();
 
         _scroll = new ScrollViewer { Content = _page, VerticalScrollBarVisibility = ScrollBarVisibility.Hidden, HorizontalScrollBarVisibility = ScrollBarVisibility.Disabled };
         var right = new DockPanel();
@@ -82,6 +85,8 @@ public sealed class SettingsWindow : Window
 
         var sideBg = new Border { Child = side, CornerRadius = new CornerRadius(22, 0, 0, 22) };
         sideBg.SetResourceReference(Border.BackgroundProperty, "SurfaceContainer");
+        sideBg.MouseLeftButtonDown += (_, e) => { if (ReferenceEquals(e.OriginalSource, sideBg) || ReferenceEquals(e.OriginalSource, side)) DragMove(); };
+        _page.RenderTransform = _pageMove;
         var grid = new Grid();
         grid.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
         grid.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
@@ -124,33 +129,51 @@ public sealed class SettingsWindow : Window
                 item.MouseLeave += (_, _) => item.Background = Brushes.Transparent;
             }
             string k = key;
-            item.MouseLeftButtonUp += (_, _) => Show(k);
+            item.MouseLeftButtonDown += (_, e) => { e.Handled = true; if (k != _current) Show(k); };
             _nav.Children.Add(item);
         }
     }
 
-    public void Show(string page)
+    private readonly TranslateTransform _pageMove = new();
+
+    public void Show(string page) => Show(page, keepScroll: false);
+
+    private void Show(string page, bool keepScroll)
     {
+        StopRecording();
+        double offset = _scroll.VerticalOffset;
         _current = Pages.Any(p => p.Key == page) ? page : "appearance";
         BuildNav();
         _pageTitle.Text = Pages.First(p => p.Key == _current).Label;
         _page.Children.Clear();
-        switch (_current)
+        try
         {
-            case "appearance": Appearance(); break;
-            case "bar": Bar(); break;
-            case "windows": Windows(); break;
-            case "keys": Keys(); break;
-            case "favorites": Favorites(); break;
-            case "integrations": Integrations(); break;
-            case "system": SystemPage(); break;
-            case "about": About(); break;
+            switch (_current)
+            {
+                case "appearance": Appearance(); break;
+                case "bar": Bar(); break;
+                case "windows": Windows(); break;
+                case "keys": Keys(); break;
+                case "favorites": Favorites(); break;
+                case "integrations": Integrations(); break;
+                case "system": SystemPage(); break;
+                case "about": About(); break;
+            }
         }
+        catch (Exception ex)
+        {
+            Log.Error("Page de parametres " + _current, ex);
+            Note("Cette page n'a pas pu s'afficher : " + ex.Message);
+        }
+        if (keepScroll) { _scroll.UpdateLayout(); _scroll.ScrollToVerticalOffset(offset); return; }
         _scroll.ScrollToTop();
+        // petite entree en fondu : le changement de page se voit sans attendre
+        _page.BeginAnimation(OpacityProperty, new System.Windows.Media.Animation.DoubleAnimation(0, 1, Kit.Ms(160)));
+        _pageMove.BeginAnimation(TranslateTransform.YProperty, new System.Windows.Media.Animation.DoubleAnimation(14, 0, Kit.Ms(220)) { EasingFunction = Kit.EaseOut });
     }
 
-    /// <summary>Rafraichit la page courante apres le rechargement de la configuration.</summary>
-    public void Refresh() => Show(_current);
+    /// <summary>Rafraichit la page courante (configuration changee ailleurs) sans revenir en haut.</summary>
+    public void Refresh() => Show(_current, keepScroll: true);
 
     // ------------------------------------------------------------------ briques
 
@@ -266,7 +289,7 @@ public sealed class SettingsWindow : Window
 
         Section("Fond d'écran");
         ButtonsRow(
-            Buttons.Filled(Icons.Wallpaper, "Choisir un fond", () => { Close(); _host.Command("launcher.open >wallpaper "); }),
+            Buttons.Filled(Icons.Wallpaper, "Choisir un fond", () => { Close(); _host.Command("launcher.open >fond "); }),
             Buttons.Filled(Icons.Casino, "Fond aléatoire", () => _host.Command("wallpaper.random"), primary: false),
             Buttons.Filled(Icons.Folder, "Ouvrir le dossier", () => { Directory.CreateDirectory(c.WallpapersDir); Launch.Run($"explorer.exe \"{c.WallpapersDir}\""); }, primary: false));
         Note($"Mets tes images dans {c.WallpapersDir}. Les fonds de Wallpaper Engine apparaissent aussi dans la liste.");
@@ -285,6 +308,14 @@ public sealed class SettingsWindow : Window
         Row("Favoris", "Tes applis épinglées, avec un point sous celles qui sont ouvertes", Switch(c.Bar.ShowFavorites, "bar.showFavorites"));
         Row("Visualiseur audio", "Petites barres qui bougent avec la musique", Switch(c.Bar.ShowVisualizer, "bar.showVisualizer"));
         Row("Horloge sur 24 h", null, Switch(c.Bar.Clock24h, "bar.clock24h"));
+        Section("Barre d'informations (haut)");
+        Row("Afficher", "Musique, date, météo et performances en haut de l'écran", Switch(c.TopBar.Enabled, "topBar.enabled"));
+        Row("Hauteur", null, Number(c.TopBar.Size, 24, 60, 2, "topBar.size"));
+        Row("Musique", null, Switch(c.TopBar.ShowMedia, "topBar.showMedia"));
+        Row("Météo", null, Switch(c.TopBar.ShowWeather, "topBar.showWeather"));
+        Row("Performances", "Processeur, mémoire, réseau", Switch(c.TopBar.ShowStats, "topBar.showStats"));
+        Section("Bords de l'écran");
+        Row("Panneaux au survol", "Souris contre le bord droit : réglages rapides.  Contre le haut, au centre : tableau de bord.", Switch(c.EdgeHover, "edgeHover"));
         Section("Cadre de l'écran");
         Row("Cadre arrondi", "Le contour signature de Caelestia", Switch(c.Border.Enabled, "border.enabled"));
         Row("Épaisseur du cadre", null, Number(c.Border.Thickness, 0, 30, 1, "border.thickness"));
@@ -310,47 +341,207 @@ public sealed class SettingsWindow : Window
         Row("Opacité de la fenêtre active", null, Number(wm.Opacity.Focused, 20, 100, 1, "windowManager.opacity.focused", "0' %'", 100));
         Row("Opacité des autres fenêtres", null, Number(wm.Opacity.Unfocused, 20, 100, 1, "windowManager.opacity.unfocused", "0' %'", 100));
         Section("Barre des tâches de Windows");
-        Row("Barre des tâches", "Masquée : elle revient quand la souris touche le bas de l'écran",
-            Choice(c.Taskbar, "taskbar", ("keep", "Garder"), ("autohide", "Masquée"), ("hide", "Cachée")));
+        Row("Barre des tâches", "Cachée : jamais visible (bouton « Barre Windows » dans les réglages rapides pour l'afficher un instant).  Masquée : revient quand la souris touche le bas.",
+            Choice(c.Taskbar, "taskbar", ("hide", "Cachée"), ("autohide", "Masquée"), ("keep", "Garder")));
         Section("Bureaux spéciaux");
         Note("Comme les « special workspaces » de Hyprland : ils s'affichent par-dessus le bureau courant et se rangent d'un raccourci. "
              + "music (Spotify) : Win+M  ·  chat (Discord) : Win+D  ·  term (terminal déroulant) : Win+²  ·  magic (libre) : Win+S, Win+Ctrl+S pour y envoyer une fenêtre.");
+    }
+
+    // ------------------------------------------------------------------ raccourcis
+
+    private Action? _recording;   // annule l'enregistrement en cours
+    private string _keyFilter = "";
+
+    /// <summary>Touches dessinees comme des capsules de clavier.</summary>
+    private static StackPanel Keycaps(string chord, bool highlight = false)
+    {
+        var row = new StackPanel { Orientation = Orientation.Horizontal, VerticalAlignment = VerticalAlignment.Center };
+        var tokens = chord.Split('+', StringSplitOptions.TrimEntries | StringSplitOptions.RemoveEmptyEntries);
+        for (int i = 0; i < tokens.Length; i++)
+        {
+            if (i > 0)
+            {
+                var plus = Kit.Text("+", 12, "Outline");
+                plus.Margin = new Thickness(4, 0, 4, 0);
+                plus.VerticalAlignment = VerticalAlignment.Center;
+                row.Children.Add(plus);
+            }
+            var t = Kit.Text(Chord.Label(tokens[i]), 12, highlight ? "OnPrimary" : "OnSurface", FontWeights.SemiBold);
+            t.TextTrimming = TextTrimming.None;
+            t.HorizontalAlignment = HorizontalAlignment.Center;
+            var cap = new Border { Child = t, MinWidth = 30, Height = 28, Padding = new Thickness(9, 0, 9, 0), CornerRadius = new CornerRadius(8), BorderThickness = new Thickness(0, 0, 0, 2) };
+            t.VerticalAlignment = VerticalAlignment.Center;
+            cap.SetResourceReference(Border.BackgroundProperty, highlight ? "Primary" : "SurfaceHighest");
+            cap.SetResourceReference(Border.BorderBrushProperty, highlight ? "PrimaryContainer" : "SurfaceHigh");
+            row.Children.Add(cap);
+        }
+        return row;
+    }
+
+    private void StopRecording()
+    {
+        if (_host.Keys is { } k) k.Recorder = null;
+        var cancel = _recording;
+        _recording = null;
+        cancel?.Invoke();
+    }
+
+    /// <summary>Ecrit un raccourci : l'ancien est desactive, le nouveau pointe vers l'action.</summary>
+    private void SaveBind(string oldChord, string? newChord, string action)
+    {
+        var binds = new JsonObject();
+        foreach (var (k, v) in App.Config.Keybinds) binds[k] = v;
+        if (oldChord.Length > 0) binds[oldChord] = "";
+        if (!string.IsNullOrEmpty(newChord))
+        {
+            // la combinaison servait deja ? l'autre action la perd
+            binds[newChord] = action;
+        }
+        Set("keybinds", binds);
+        App.Config.Keybinds = binds.ToDictionary(p => p.Key, p => p.Value?.GetValue<string>() ?? "");
     }
 
     private void Keys()
     {
         var c = App.Config;
         Section("Préréglage");
-        Row("Style des raccourcis", "Hyprland : Win+Q terminal, Win+C fermer, Win+V flottante, Win+R lanceur.  Wenexa : Win+T terminal, Win+Q fermer (comme Caelestia).",
-            Choice(c.KeybindPreset, "keybindPreset", ("hyprland", "Hyprland"), ("wenexa", "Wenexa")));
-        Note("Win seule ouvre le lanceur. Clique sur un raccourci pour le changer (ex. Win+Shift+K), puis Entrée. Vide = désactivé.");
-        Section("Raccourcis");
-        foreach (var group in c.EffectiveKeybinds.OrderBy(k => Describe(k.Value).Group).ThenBy(k => Describe(k.Value).Text).GroupBy(k => Describe(k.Value).Group))
+        var presets = new Segmented([("hyprland", "Hyprland"), ("wenexa", "Wenexa")], c.KeybindPreset);
+        presets.Changed += v => { Set("keybindPreset", v); };
+        Row("Style des raccourcis", "Hyprland : Win+Q terminal, Win+C fermer, Win+V flottante.  Wenexa : Win+T terminal, Win+Q fermer.", presets);
+
+        // recherche
+        var search = Field.Create(_keyFilter, 300);
+        var list = new StackPanel();
+        search.TextChanged += (_, _) => { _keyFilter = search.Text.Trim(); FillKeys(list); };
+        var searchRow = new DockPanel { Margin = new Thickness(0, 18, 0, 4) };
+        var ic = Kit.Icon(Icons.Search, 20, "Primary");
+        ic.Margin = new Thickness(6, 0, 10, 0);
+        ic.VerticalAlignment = VerticalAlignment.Center;
+        DockPanel.SetDock(ic, Dock.Left);
+        var reset = Buttons.Filled(Icons.Restart, "Tout remettre par défaut", () => { StopRecording(); Set("keybinds", new JsonObject()); App.Config.Keybinds = new(); }, primary: false);
+        DockPanel.SetDock(reset, Dock.Right);
+        searchRow.Children.Add(ic); searchRow.Children.Add(reset); searchRow.Children.Add(search);
+        search.HorizontalAlignment = HorizontalAlignment.Left;
+        _page.Children.Add(searchRow);
+        Note("Clique sur un raccourci puis appuie sur la nouvelle combinaison (Échap pour annuler). La touche Windows seule ouvre toujours le lanceur.");
+        _page.Children.Add(list);
+        FillKeys(list);
+    }
+
+    private void FillKeys(StackPanel list)
+    {
+        StopRecording();
+        list.Children.Clear();
+        var binds = App.Config.EffectiveKeybinds;
+        // les series Win+1..0 sont regroupees en une ligne
+        var series = new Dictionary<string, List<string>>();
+        var single = new List<(string Chord, string Action)>();
+        foreach (var (chord, action) in binds)
         {
-            var gt = Kit.Text(group.Key, 12, "OnSurfaceVariant", FontWeights.Medium);
-            gt.Margin = new Thickness(8, 10, 0, 4);
-            _page.Children.Add(gt);
-            foreach (var (chord, action) in group)
+            var parts = action.Split(' ', 2);
+            if (parts.Length == 2 && int.TryParse(parts[1], out _) && parts[0].ToLowerInvariant() is "workspace.go" or "window.toworkspace" or "window.toworkspacesilent")
             {
-                var box = Field.Create(chord, 200);
-                string oldChord = chord, act = action;
-                void Commit()
-                {
-                    string nw = box.Text.Trim();
-                    if (nw.Equals(oldChord, StringComparison.OrdinalIgnoreCase)) return;
-                    if (nw.Length > 0 && !Chord.TryParse(nw, out _)) { box.Text = oldChord; _host.Notify("Raccourci non reconnu", nw); return; }
-                    var binds = new JsonObject();
-                    foreach (var (k, v) in App.Config.Keybinds) binds[k] = v;
-                    binds[oldChord] = "";
-                    if (nw.Length > 0) binds[nw] = act;
-                    Set("keybinds", binds);
-                }
-                box.KeyDown += (_, e) => { if (e.Key == Key.Enter) { Commit(); Keyboard.ClearFocus(); } };
-                box.LostFocus += (_, _) => Commit();
-                Row(Describe(action).Text, action, box);
+                string mods = chord[..chord.LastIndexOf('+')];
+                (series.TryGetValue(parts[0].ToLowerInvariant() + "|" + mods, out var l) ? l : series[parts[0].ToLowerInvariant() + "|" + mods] = new()).Add(chord);
             }
+            else single.Add((chord, action));
         }
-        ButtonsRow(Buttons.Filled(Icons.Restart, "Remettre les raccourcis par défaut", () => Set("keybinds", new JsonObject()), primary: false));
+        var rows = single.Select(x => (Desc: Describe(x.Action), x.Chord, x.Action, Series: false)).ToList();
+        foreach (var (key, chords) in series)
+        {
+            var (act, mods) = (key.Split('|')[0], key.Split('|')[1]);
+            string text = act switch { "workspace.go" => "Aller au bureau 1 à 10", "window.toworkspace" => "Envoyer la fenêtre au bureau 1 à 10 (et suivre)", _ => "Envoyer la fenêtre au bureau 1 à 10 (sans suivre)" };
+            rows.Add((("Bureaux", text), mods + "+1…0", act + " N", true));
+        }
+        string f = _keyFilter;
+        var groups = rows.Where(r => f.Length == 0 || r.Desc.Text.Contains(f, StringComparison.OrdinalIgnoreCase) || r.Chord.Contains(f, StringComparison.OrdinalIgnoreCase) || r.Action.Contains(f, StringComparison.OrdinalIgnoreCase))
+            .OrderBy(r => GroupOrder(r.Desc.Group)).ThenBy(r => r.Desc.Text, StringComparer.CurrentCulture).GroupBy(r => r.Desc.Group);
+
+        foreach (var g in groups)
+        {
+            var title = Kit.Text(g.Key, 13, "Primary", FontWeights.SemiBold);
+            title.Margin = new Thickness(6, 18, 0, 8);
+            list.Children.Add(title);
+            var card = new StackPanel();
+            bool first = true;
+            foreach (var r in g)
+            {
+                if (!first)
+                {
+                    var sep = new Border { Height = 1, Margin = new Thickness(16, 0, 16, 0) };
+                    sep.SetResourceReference(Border.BackgroundProperty, "SurfaceHigh");
+                    card.Children.Add(sep);
+                }
+                first = false;
+                card.Children.Add(KeyRow(r.Desc.Text, r.Chord, r.Action, r.Series));
+            }
+            var box = new Border { Child = card, CornerRadius = new CornerRadius(18), Padding = new Thickness(0, 4, 0, 4) };
+            box.SetResourceReference(Border.BackgroundProperty, "SurfaceContainer");
+            list.Children.Add(box);
+        }
+        if (!groups.Any()) Note("Aucun raccourci ne correspond.");
+    }
+
+    private static int GroupOrder(string g) => g switch { "Shell" => 0, "Fenêtres" => 1, "Bureaux" => 2, "Applications" => 3, "Son et musique" => 4, _ => 5 };
+
+    private UIElement KeyRow(string text, string chord, string action, bool series)
+    {
+        var dock = new DockPanel { Margin = new Thickness(18, 8, 10, 8), MinHeight = 34 };
+        var desc = Kit.Text(text, 14, "OnSurface", FontWeights.Medium);
+        desc.VerticalAlignment = VerticalAlignment.Center;
+        desc.ToolTip = action;
+
+        var right = new StackPanel { Orientation = Orientation.Horizontal, VerticalAlignment = VerticalAlignment.Center };
+        DockPanel.SetDock(right, Dock.Right);
+        var caps = new Border { Child = Keycaps(chord), Padding = new Thickness(6, 4, 6, 4), CornerRadius = new CornerRadius(12), Background = Brushes.Transparent };
+        right.Children.Add(caps);
+
+        if (series)
+        {
+            caps.ToolTip = "Série de raccourcis : modifiable dans shell.json";
+        }
+        else
+        {
+            caps.Cursor = Cursors.Hand;
+            caps.ToolTip = "Cliquer pour changer";
+            caps.MouseEnter += (_, _) => { if (_recording == null) caps.SetResourceReference(Border.BackgroundProperty, "SurfaceHigh"); };
+            caps.MouseLeave += (_, _) => { if (_recording == null) caps.Background = Brushes.Transparent; };
+            string current = chord;
+            caps.MouseLeftButtonUp += (_, _) =>
+            {
+                if (_host.Keys == null) return;
+                StopRecording();
+                var wait = Kit.Text("Appuie sur les touches…", 13, "OnPrimary", FontWeights.Medium);
+                var pill = new Pill { Child = wait, Padding = new Thickness(14, 5, 14, 5) };
+                pill.SetResourceReference(Border.BackgroundProperty, "Primary");
+                pill.BeginAnimation(OpacityProperty, new System.Windows.Media.Animation.DoubleAnimation(1, 0.55, TimeSpan.FromMilliseconds(650)) { AutoReverse = true, RepeatBehavior = System.Windows.Media.Animation.RepeatBehavior.Forever });
+                caps.Child = pill;
+                caps.Background = Brushes.Transparent;
+                _recording = () => caps.Child = Keycaps(current);
+                _host.Keys.Recorder = ch => Dispatcher.BeginInvoke(() =>
+                {
+                    if (_host.Keys is { } k) k.Recorder = null;
+                    _recording = null;
+                    if (ch.Vk == 0x1B && !ch.Win && !ch.Ctrl && !ch.Alt && !ch.Shift) { caps.Child = Keycaps(current); return; } // Echap : annule
+                    string nw = ch.ToString();
+                    if (!ch.Win && !ch.Ctrl && !ch.Alt) { caps.Child = Keycaps(current); _host.Notify("Raccourci refusé", "Ajoute Win, Ctrl ou Alt pour ne pas bloquer la saisie de texte."); return; }
+                    SaveBind(current, nw, action);
+                    current = nw;
+                    caps.Child = Keycaps(nw, highlight: true);
+                    var done = caps.Child as StackPanel;
+                    var t = new System.Windows.Threading.DispatcherTimer { Interval = TimeSpan.FromMilliseconds(900) };
+                    t.Tick += (_, _) => { t.Stop(); if (ReferenceEquals(caps.Child, done)) caps.Child = Keycaps(current); };
+                    t.Start();
+                });
+            };
+            var off = Kit.Ghost(Kit.Icon(Icons.Close, 16, "OnSurfaceVariant"), () => { StopRecording(); SaveBind(chord, null, action); dock.Opacity = 0.35; dock.IsEnabled = false; }, "Désactiver ce raccourci", 5);
+            off.Margin = new Thickness(4, 0, 0, 0);
+            right.Children.Add(off);
+        }
+        dock.Children.Add(right);
+        dock.Children.Add(desc);
+        return dock;
     }
 
     /// <summary>Description en francais d'une commande, et son groupe.</summary>
@@ -382,6 +573,10 @@ public sealed class SettingsWindow : Window
             "dashboard.toggle" => ("Shell", "Tableau de bord"),
             "session.toggle" => ("Shell", "Menu d'alimentation"),
             "settings.open" => ("Shell", "Paramètres"),
+            "controlcenter.toggle" => ("Shell", "Réglages rapides (panneau de droite)"),
+            "taskbar.peek" => ("Shell", "Montrer la barre des tâches Windows"),
+            "awake.toggle" => ("Shell", "Rester éveillé"),
+            "wallpaper.random" => ("Shell", "Fond d'écran aléatoire"),
             "shell.reload" => ("Shell", "Recharger le shell"),
             "shell.quit" => ("Shell", "Quitter le shell"),
             "media" => ("Son et musique", arg switch { "next" => "Morceau suivant", "prev" => "Morceau précédent", _ => "Lecture / pause" }),
@@ -460,6 +655,7 @@ public sealed class SettingsWindow : Window
         Row("Couleur d'accent de Windows", "Menu Démarrer, barre des tâches, Paramètres et Explorateur aux couleurs du thème. Désactiver remet tes couleurs d'avant.",
             Switch(ig.WindowsAccent, "integrations.windowsAccent"));
         Row("Barres de titre", "La barre de titre de chaque fenêtre prend la couleur du thème (Windows 11)", Switch(ig.TitleBars, "integrations.titleBars"));
+        Row("Explorateur de fichiers", "Mode sombre / clair du thème et fond translucide teinté (Mica) sur les fenêtres de l'Explorateur", Switch(ig.Explorer, "integrations.explorer"));
         Section("Applications");
         bool wt = ThemeSync.TerminalSettingsFiles().Any();
         Row("Terminal Windows", wt ? "Palette « Wenexa » mise à jour avec le thème" : "Terminal Windows introuvable", Switch(ig.Terminal, "integrations.terminal"));
@@ -470,6 +666,14 @@ public sealed class SettingsWindow : Window
         Row("Discord", vencord ? "Thème « Wenexa » ajouté à Vencord / BetterDiscord : active-le dans les réglages de Discord (Thèmes)"
                                : "Discord ne peut pas changer de thème sans Vencord ou BetterDiscord (installe Vencord, puis active ceci)",
             Switch(ig.Discord, "integrations.discord"));
+        bool code = ThemeSync.VsCodeUserDirs().Any();
+        Row("VS Code", code ? "Thème « Wenexa » installé et choisi automatiquement, mis à jour avec tes couleurs"
+                            : "VS Code n'est pas installé : le thème s'installera tout seul dès qu'il le sera",
+            Switch(ig.VsCode, "integrations.vsCode"));
+        bool jb = ThemeSync.JetBrainsConfigDirs().Any();
+        Row("IntelliJ et IDE JetBrains", jb ? "Jeu de couleurs « Wenexa » de l'éditeur (Paramètres → Éditeur → Jeu de couleurs) et thème sombre / clair"
+                                           : "Aucun IDE JetBrains trouvé : le jeu de couleurs s'ajoutera dès que tu en installeras un (IntelliJ, PyCharm, Rider…)",
+            Switch(ig.JetBrains, "integrations.jetBrains"));
         string we = !WallpaperEngine.Installed ? "Wallpaper Engine n'est pas installé"
             : WallpaperEngine.Running ? "Détecté et lancé : les couleurs suivent ton fond animé" : "Installé mais pas lancé";
         Row("Wallpaper Engine", we, Switch(ig.WallpaperEngine, "integrations.wallpaperEngine", _ => Theme.Apply(App.Config)));

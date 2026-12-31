@@ -141,7 +141,23 @@ public static class ShellLayout
                 c.Left = bounds.Left + b; break;
         }
         if (!cfg.Bar.Enabled) bar = default;
+        if (TopBar(cfg, bounds, scale) is { } top) c.Top = Math.Max(c.Top, top.Bottom);
         return (bar, c);
+    }
+
+    /// <summary>Barre d'informations du haut (absente si la barre principale est deja en haut).</summary>
+    public static Native.RECT? TopBar(ShellConfig cfg, Native.RECT bounds, double scale)
+    {
+        if (!cfg.TopBar.Enabled || cfg.Bar.Enabled && cfg.Bar.Position.Equals("top", StringComparison.OrdinalIgnoreCase)) return null;
+        int h = (int)Math.Round(cfg.TopBar.Size * scale);
+        int b = cfg.Bar.Enabled ? (int)Math.Round(cfg.Bar.Size * scale) : 0;
+        var r = new Native.RECT(bounds.Left, bounds.Top, bounds.Right, bounds.Top + h);
+        if (cfg.Bar.Enabled)
+        {
+            if (cfg.Bar.Position.Equals("right", StringComparison.OrdinalIgnoreCase)) r.Right -= b;
+            else if (!cfg.Bar.Position.Equals("bottom", StringComparison.OrdinalIgnoreCase)) r.Left += b;
+        }
+        return r;
     }
 
     public static bool Vertical(ShellConfig cfg) => cfg.Bar.Position.ToLowerInvariant() is "left" or "right";

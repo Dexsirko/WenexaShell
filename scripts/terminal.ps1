@@ -20,6 +20,7 @@ param(
     [switch]$Uninstall,
     [switch]$NoFetch,
     [switch]$NoInstall,
+    [switch]$NoPolicy,
     [string]$Primary = '#CBA6F7',
     [string]$Secondary = '#89B4FA',
     [string]$Tertiary = '#F5C2E7',
@@ -93,6 +94,12 @@ if ($Uninstall) {
     $toml = Join-Path $HOME '.config\starship.toml'
     if ((Test-Path $toml) -and (Get-Content $toml -Raw).Contains('WenexaShell')) { Remove-Item $toml -Force; Ok 'starship.toml retire' }
     Set-TerminalFont ''
+    $saved = Join-Path $env:LOCALAPPDATA 'WenexaShell\backup\executionpolicy.txt'
+    if (Test-Path $saved) {
+        $old = (Get-Content $saved -Raw).Trim()
+        if (-not $old) { $old = 'Undefined' }
+        try { Set-ExecutionPolicy -Scope CurrentUser -ExecutionPolicy $old -Force; Remove-Item $saved -Force; Ok "Politique d'execution remise a $old" } catch { Warn $_.Exception.Message }
+    }
     Say 'Les programmes (Starship, fastfetch, police) restent installes. Pour les retirer :'
     Say '  winget uninstall Starship.Starship ; winget uninstall Fastfetch-cli.Fastfetch ; winget uninstall DEVCOM.JetBrainsMonoNerdFont'
     return
@@ -179,9 +186,14 @@ $fetch = if ($NoFetch) { '' } else { "if (Get-Command fastfetch -ErrorAction Sil
 $block = @"
 $Begin
 if (Get-Command starship -ErrorAction SilentlyContinue) { Invoke-Expression (&starship init powershell) }
-if (Get-Module -ListAvailable PSReadLine) {
-    Set-PSReadLineOption -PredictionSource History -PredictionViewStyle ListView -HistoryNoDuplicates -BellStyle None
-    Set-PSReadLineOption -Colors @{ InlinePrediction = '$Secondary'; ListPrediction = '$Primary'; Command = '$Primary'; Parameter = '$Tertiary'; String = '$Secondary' }
+if (Get-Module PSReadLine) {
+    `$rl = (Get-Module PSReadLine).Version
+    Set-PSReadLineOption -HistoryNoDuplicates -BellStyle None
+    # suggestions en liste : PSReadLine 2.2 ou plus (Windows PowerShell 5.1 n'a souvent que la 2.0)
+    if (`$rl -ge [version]'2.2') { Set-PSReadLineOption -PredictionSource History -PredictionViewStyle ListView }
+    Set-PSReadLineOption -Colors @{ Command = '$Primary'; Parameter = '$Tertiary'; String = '$Secondary' }
+    if (`$rl -ge [version]'2.1') { Set-PSReadLineOption -Colors @{ InlinePrediction = '$Secondary' } }
+    if (`$rl -ge [version]'2.2') { Set-PSReadLineOption -Colors @{ ListPrediction = '$Primary' } }
     Set-PSReadLineKeyHandler -Key Tab -Function MenuComplete
     Set-PSReadLineKeyHandler -Key UpArrow -Function HistorySearchBackward
     Set-PSReadLineKeyHandler -Key DownArrow -Function HistorySearchForward
@@ -200,6 +212,24 @@ foreach ($p in Get-Profiles) {
     Add-Content -Path $p -Value ("`r`n" + $block) -Encoding UTF8
 }
 Ok 'Profil PowerShell mis a jour (PowerShell 7 et Windows PowerShell)'
+
+# Windows bloque les scripts par defaut (Restricted) : le profil ne se chargerait pas.
+# RemoteSigned pour l'utilisateur courant = les scripts locaux tournent, ceux telecharges doivent etre signes.
+$policy = Get-ExecutionPolicy -Scope CurrentUser
+$effective = Get-ExecutionPolicy
+if ($effective -in @('Restricted', 'AllSigned', 'Undefined')) {
+    if ($NoPolicy) {
+        Warn "Les scripts sont bloques ($effective) : le profil ne se chargera pas. Pour l'autoriser : Set-ExecutionPolicy -Scope CurrentUser RemoteSigned"
+    } else {
+        try {
+            Set-ExecutionPolicy -Scope CurrentUser -ExecutionPolicy RemoteSigned -Force
+            $state = Join-Path $env:LOCALAPPDATA 'WenexaShell\backup'
+            New-Item -ItemType Directory -Force -Path $state | Out-Null
+            Set-Content -Path (Join-Path $state 'executionpolicy.txt') -Value $policy -Encoding ASCII
+            Ok 'Scripts PowerShell autorises pour ton compte (RemoteSigned), sinon le profil ne se charge pas'
+        } catch { Warn "Impossible de changer la politique d'execution : $($_.Exception.Message)" }
+    }
+}
 
 # 4. police du terminal
 Set-TerminalFont $Font

@@ -20,6 +20,8 @@ public sealed class ManagedWindow
     public bool BorderSet { get; set; }
     public bool? BorderFocused { get; set; }
     public bool CaptionSet { get; set; }
+    public bool BackdropSet { get; set; }
+    public int DriftFixes { get; set; }
     /// <summary>Passee en flottante toute seule (trop grande pour sa tuile).</summary>
     public bool AutoFloated { get; set; }
     public DateTime ManagedAt { get; init; } = DateTime.UtcNow;

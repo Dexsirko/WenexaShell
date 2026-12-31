@@ -29,6 +29,60 @@ public readonly record struct Chord(bool Win, bool Ctrl, bool Shift, bool Alt, u
         return true;
     }
 
+    /// <summary>Texte canonique, relisible par TryParse (ex. "Win+Shift+K").</summary>
+    public override string ToString()
+    {
+        var parts = new List<string>();
+        if (Win) parts.Add("Win");
+        if (Ctrl) parts.Add("Ctrl");
+        if (Shift) parts.Add("Shift");
+        if (Alt) parts.Add("Alt");
+        parts.Add(VkName(Vk));
+        return string.Join("+", parts);
+    }
+
+    public static string VkName(uint vk)
+    {
+        if (vk is >= '0' and <= '9' or >= 'A' and <= 'Z') return ((char)vk).ToString();
+        return vk switch
+        {
+            0xBA => "Oem1", 0xBB => "OemPlus", 0xBC => "OemComma", 0xBD => "OemMinus", 0xBE => "OemPeriod", 0xBF => "Oem2",
+            0xC0 => "Oem3", 0xDB => "Oem4", 0xDC => "Oem5", 0xDD => "Oem6", 0xDE => "Oem7", 0xDF => "Oem8", 0xE2 => "Oem102",
+            0x0D => "Return", 0x20 => "Space", 0x1B => "Escape", 0x09 => "Tab", 0x08 => "Back", 0x2E => "Delete",
+            0x25 => "Left", 0x26 => "Up", 0x27 => "Right", 0x28 => "Down",
+            _ => KeyInterop.KeyFromVirtualKey((int)vk).ToString(),
+        };
+    }
+
+    /// <summary>Nom affiche d'une touche du raccourci (selon la disposition du clavier pour les touches de ponctuation).</summary>
+    public static string Label(string token)
+    {
+        switch (token.ToLowerInvariant())
+        {
+            case "win": return "Win";
+            case "ctrl": return "Ctrl";
+            case "shift": return "Maj";
+            case "alt": return "Alt";
+            case "left": return "\u2190";
+            case "right": return "\u2192";
+            case "up": return "\u2191";
+            case "down": return "\u2193";
+            case "return" or "enter": return "Entrée";
+            case "space": return "Espace";
+            case "escape" or "esc": return "Échap";
+            case "back": return "Retour";
+            case "delete": return "Suppr";
+            case "tab": return "Tab";
+        }
+        uint vk = KeyToVk(token);
+        if (vk is >= 0xBA and <= 0xE2)
+        {
+            uint ch = Native.MapVirtualKey(vk, 2) & 0x7FFFFFFF;
+            if (ch > 0) return char.ToUpper((char)ch).ToString();
+        }
+        return token.Length == 1 ? token.ToUpperInvariant() : token;
+    }
+
     private static uint KeyToVk(string name)
     {
         if (name.Length == 1 && char.IsDigit(name[0])) return (uint)('0' + (name[0] - '0'));
@@ -44,6 +98,7 @@ public readonly record struct Chord(bool Win, bool Ctrl, bool Shift, bool Alt, u
             "comma" or "," => "OemComma",
             "backspace" => "Back",
             "print" or "printscreen" => "PrintScreen",
+            "oem1" => "Oem1", "oem2" => "Oem2", "oem3" => "Oem3", "oem4" => "Oem4", "oem5" => "Oem5", "oem6" => "Oem6", "oem7" => "Oem7", "oem8" => "Oem8",
             _ => name,
         };
         return Enum.TryParse<Key>(n, true, out var key) ? (uint)KeyInterop.VirtualKeyFromKey(key) : 0;
@@ -71,6 +126,8 @@ public sealed class KeyboardHook : IDisposable
     private int _lastX, _lastY, _pending;
 
     private volatile Dictionary<Chord, string> _binds = new();
+    /// <summary>Mode enregistrement (page des raccourcis) : la prochaine combinaison est donnee ici au lieu d'etre executee.</summary>
+    public volatile Action<Chord>? Recorder;
     private volatile string? _winTapAction;
     private readonly Action<string> _dispatch;
 
@@ -190,6 +247,10 @@ public sealed class KeyboardHook : IDisposable
                 {
                     Native.TapKey(VK_DUMMY); // empeche le menu Demarrer de s'ouvrir
                 }
+                else if (Recorder != null)
+                {
+                    Native.TapKey(VK_DUMMY);
+                }
                 else if (!_otherKey && _winTapAction is { } tap)
                 {
                     Native.TapKey(VK_DUMMY);
@@ -210,6 +271,13 @@ public sealed class KeyboardHook : IDisposable
             if (!isModifier)
             {
                 var chord = new Chord(win, Down(VK_CONTROL), Down(VK_SHIFT), Down(VK_MENU), vk);
+                if (Recorder is { } rec)
+                {
+                    if (win) _winUsed = true;
+                    _swallowed.Add(vk);
+                    rec(chord);
+                    return new IntPtr(1);
+                }
                 if (_binds.TryGetValue(chord, out var action))
                 {
                     if (win) _winUsed = true;

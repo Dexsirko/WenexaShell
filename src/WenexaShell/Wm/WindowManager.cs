@@ -41,6 +41,10 @@ public sealed class WindowManager : IDisposable
         _retileTimer.Tick += (_, _) => { _retileTimer.Stop(); RetileAll(); };
         _sizeCheck = new DispatcherTimer { Interval = TimeSpan.FromMilliseconds(700) };
         _sizeCheck.Tick += (_, _) => { _sizeCheck.Stop(); CheckSizes(); };
+        // les applis Chromium/Electron (Spotify, Discord, VS Code) se redimensionnent seules juste apres leur ouverture
+        // ou en sortant de la reduction : on les remet dans leur tuile
+        _drift.Tick += (_, _) => FixDrift();
+        _drift.Start();
         for (int i = 1; i <= 10; i++) Workspaces.Add(new Workspace(i, cfg.WindowManager.Layout, cfg.WindowManager.SplitRatio));
         SetMonitors(monitors);
         ApplyConfig(cfg);
@@ -327,6 +331,31 @@ public sealed class WindowManager : IDisposable
     /// Certaines applis refusent d'etre plus petites qu'une taille minimale (Parametres, Store...) :
     /// elles deborderaient de leur tuile, on les laisse donc flotter au centre.
     /// </summary>
+    private readonly DispatcherTimer _drift = new() { Interval = TimeSpan.FromMilliseconds(600) };
+
+    private void FixDrift()
+    {
+        if (_dragging != IntPtr.Zero || _md != null || Native.GetAsyncKeyState(0x01) < 0) return;
+        foreach (var m in Monitors)
+            foreach (var ws in new[] { m.Active, m.Special })
+            {
+                if (ws == null || !ws.IsVisible) continue;
+                foreach (var w in ws.Windows.ToList())
+                {
+                    if (w.Floating && !ws.IsSpecial) continue;
+                    if (w.LastTarget is not { } t || _anim.IsAnimating(w.Handle) || !Native.IsWindow(w.Handle) || Native.IsIconic(w.Handle) || Native.IsZoomed(w.Handle)) continue;
+                    if (ws.Fullscreen == w) continue;
+                    var vr = Native.VisibleRect(w.Handle);
+                    int d = Math.Max(Math.Max(Math.Abs(vr.Left - t.Left), Math.Abs(vr.Top - t.Top)), Math.Max(Math.Abs(vr.Right - t.Right), Math.Abs(vr.Bottom - t.Bottom)));
+                    if (d <= 4) continue;
+                    // plus grande que sa tuile : CheckSizes la fera flotter
+                    if (vr.Width > t.Width + 40 || vr.Height > t.Height + 40) { _sizeCheck.Stop(); _sizeCheck.Start(); continue; }
+                    if (++w.DriftFixes > 4) continue; // l'appli refuse : on n'insiste pas (pas de clignotement)
+                    Place(w, t, animate: false, adjustFrame: true);
+                }
+            }
+    }
+
     private void CheckSizes()
     {
         bool changed = false;
@@ -366,6 +395,7 @@ public sealed class WindowManager : IDisposable
             int dr = Math.Clamp(wr.Right - vr.Right, 0, 20), db = Math.Clamp(wr.Bottom - vr.Bottom, 0, 20);
             raw = new Native.RECT(target.Left - dl, target.Top - dt, target.Right + dr, target.Bottom + db);
         }
+        if (!w.LastTarget.Equals(target)) w.DriftFixes = 0;
         w.LastTarget = target;
         if (wr.Equals(raw)) return;
         _anim.MoveTo(h, wr, raw, animate);
@@ -421,6 +451,15 @@ public sealed class WindowManager : IDisposable
             if (!w.BorderSet) { w.BorderSet = true; Remember(SafetyState.Current.Bordered, h); }
         }
         else if (!_cfg.Integrations.TitleBars && w.CaptionSet) ResetCaption(w);
+
+        // Explorateur : mode sombre / clair du shell et fond Mica teinte (comme les fenetres de Caelestia)
+        if (_cfg.Integrations.Explorer && !w.BackdropSet && w.ClassName == "CabinetWClass")
+        {
+            int darkMode = Theme.Dark ? 1 : 0, backdrop = 2; // 2 = Mica
+            Native.DwmSetWindowAttribute(h, Native.DWMWA_USE_IMMERSIVE_DARK_MODE, ref darkMode, 4);
+            Native.DwmSetWindowAttribute(h, Native.DWMWA_SYSTEMBACKDROP_TYPE, ref backdrop, 4);
+            w.BackdropSet = true;
+        }
 
         var op = _cfg.WindowManager.Opacity;
         bool excluded = !op.Enabled || fullscreen || WindowRules.Matches(op.Exclude, w.Process, w.ClassName, "")

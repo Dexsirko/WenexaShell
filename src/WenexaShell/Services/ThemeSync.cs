@@ -14,7 +14,7 @@ namespace WenexaShell.Services;
 /// Applique les couleurs du shell aux autres interfaces : accent de Windows, Terminal Windows,
 /// Spotify (Spicetify) et Discord (Vencord, BetterDiscord, Vesktop). Tout est sauvegarde et reversible.
 /// </summary>
-public static class ThemeSync
+public static partial class ThemeSync
 {
     private static readonly DispatcherTimer Debounce = new() { Interval = TimeSpan.FromSeconds(1.5) };
     private static string _lastKey = "";
@@ -34,7 +34,7 @@ public static class ThemeSync
         var p = Theme.Current;
         var ig = App.Config.Integrations;
         bool dark = Theme.Dark;
-        string key = $"{Hex(p.Primary)}{Hex(p.Surface)}{dark}{ig.WindowsAccent}{ig.Terminal}{ig.Spotify}{ig.Discord}";
+        string key = $"{Hex(p.Primary)}{Hex(p.Surface)}{dark}{ig.WindowsAccent}{ig.Terminal}{ig.Spotify}{ig.Discord}{ig.VsCode}{ig.JetBrains}{ig.Explorer}";
         if (!force && key == _lastKey) return;
         _lastKey = key;
         Task.Run(() =>
@@ -44,6 +44,9 @@ public static class ThemeSync
             if (ig.Terminal) Step("Terminal", () => ApplyTerminal(p));
             if (ig.Spotify) Step("Spotify", () => ApplySpotify(p));
             if (ig.Discord) Step("Discord", () => ApplyDiscord(p));
+            if (ig.VsCode) Step("VS Code", () => ApplyVsCode(p, dark));
+            if (ig.JetBrains) Step("JetBrains", () => ApplyJetBrains(p, dark));
+            if (ig.Explorer && !ig.WindowsAccent) Step("Explorateur", () => ApplyAppsMode(dark));
         });
     }
 

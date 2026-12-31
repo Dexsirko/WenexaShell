@@ -76,18 +76,34 @@ puis un raccourci : `"keybinds": { "Win+O": "special.toggle notes" }`.
 
 | Clé | Défaut | Description |
 |---|---|---|
-| `windowsAccent` | `false` | Couleur d'accent de Windows aux couleurs du thème (tes réglages sont sauvegardés et remis quand tu désactives) |
+| `windowsAccent` | `true` | Couleur d'accent de Windows aux couleurs du thème (tes réglages sont sauvegardés et remis quand tu désactives) |
 | `titleBars` | `true` | Barres de titre colorées (Windows 11) |
 | `terminal` | `true` | Palette « Wenexa » du Terminal Windows |
 | `spotify` | `false` | Thème Spicetify « Wenexa » |
 | `discord` | `false` | Thème `wenexa.theme.css` pour Vencord, Equicord, BetterDiscord, Vesktop |
 | `wallpaperEngine` | `true` | Couleurs tirées du fond Wallpaper Engine quand il tourne |
+| `explorer` | `true` | Explorateur de fichiers en mode sombre / clair du thème, avec fond Mica |
+| `vsCode` | `true` | Thème « Wenexa » pour VS Code (installé et choisi automatiquement, mis à jour avec tes couleurs) |
+| `jetBrains` | `true` | Jeu de couleurs « Wenexa » pour IntelliJ, PyCharm, Rider… (choisi par défaut) |
+
+## topBar
+
+La barre d'informations en haut de l'écran (quand la barre principale est sur le côté).
+
+| Clé | Défaut | Description |
+|---|---|---|
+| `enabled` | `true` | Afficher la barre du haut |
+| `size` | `34` | Hauteur (24 à 64) |
+| `showMedia` | `true` | Musique en cours, avec les boutons de lecture |
+| `showWeather` | `true` | Météo à côté de l'heure |
+| `showStats` | `true` | Processeur, mémoire, réseau |
 
 ## Autres sections
 
 | Clé | Défaut | Description |
 |---|---|---|
-| `taskbar` | `"autohide"` | `keep` (garder), `autohide` (cachée, revient en bas de l'écran), `hide` (toujours cachée) |
+| `edgeHover` | `true` | Souris contre le bord droit : réglages rapides. Contre le haut, au centre : tableau de bord |
+| `taskbar` | `"hide"` | `hide` (toujours cachée ; tuile « Barre Windows » des réglages rapides pour la montrer), `autohide` (revient en bas de l'écran), `keep` (garder) |
 | `launcher.winKeyOpens` | `true` | La touche Windows seule ouvre le lanceur |
 | `launcher.maxShown` | `7` | Nombre de résultats |
 | `launcher.wallpapersDir` | `""` | Dossier des fonds d'écran (vide = `Images\Wallpapers`) |

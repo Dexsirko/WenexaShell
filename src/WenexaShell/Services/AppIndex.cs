@@ -99,7 +99,8 @@ public sealed class AppIndex
     public static bool Matches(AppEntry app, string process, string? exe)
     {
         var path = ExePath(app.AppId);
-        if (path != null && exe != null) return path.Equals(exe, StringComparison.OrdinalIgnoreCase);
+        if (path != null && exe != null && path.Equals(exe, StringComparison.OrdinalIgnoreCase)) return true;
+        // Discord, Teams... : le raccourci pointe vers Update.exe, la fenetre vient de Discord.exe -> on compare les noms
         string p = Letters(process), n = Letters(app.Name);
         if (p.Length < 3 || n.Length < 3) return false;
         return n.Contains(p) || p.Contains(n);

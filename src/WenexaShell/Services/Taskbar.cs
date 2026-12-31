@@ -53,10 +53,23 @@ public static class Taskbar
         if (_mode == "keep") Restore();
     }
 
+    private static DateTime _peekUntil;
+
+    /// <summary>Montre la barre des taches un moment (zone de notification, applis epinglees), puis la recache.</summary>
+    public static void Peek(int seconds = 10)
+    {
+        _peekUntil = DateTime.UtcNow.AddSeconds(seconds);
+        foreach (var h in TrayWindows()) Native.ShowWindow(h, Native.SW_SHOWNA);
+        var tray = Native.FindWindow("Shell_TrayWnd", null);
+        if (tray != IntPtr.Zero) Native.ForceForeground(tray);
+    }
+
+    public static bool Hidden => _mode == "hide";
+
     /// <summary>Appele regulierement : Windows reaffiche parfois la barre.</summary>
     public static void Maintain()
     {
-        if (_mode != "hide") return;
+        if (_mode != "hide" || DateTime.UtcNow < _peekUntil) return;
         foreach (var h in TrayWindows())
             if (Native.IsWindowVisible(h)) Native.ShowWindow(h, Native.SW_HIDE);
     }

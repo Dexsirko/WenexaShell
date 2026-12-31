@@ -14,7 +14,7 @@ namespace WenexaShell.Ui;
 /// </summary>
 public sealed class LauncherWindow : PanelWindow
 {
-    private sealed record Item(string Title, string Subtitle, Func<ImageSource?>? Image, string? Glyph, Action Run, string? Complete = null, string? AppId = null, bool Wide = false);
+    private sealed record Item(string Title, string Subtitle, Func<ImageSource?>? Image, string? Glyph, Action Run, string? Complete = null, string? AppId = null, bool Wide = false, bool Keep = false);
 
     private readonly ShellHost _host;
     private readonly TextBox _input = new();
@@ -118,21 +118,37 @@ public sealed class LauncherWindow : PanelWindow
         Select(sel);
     }
 
+    /// <summary>Lance l'element. Les sous-menus (fonds, themes) et les apercus gardent le lanceur ouvert.</summary>
     private void RunItem(Item it)
     {
-        Close(animated: true);
+        if (!it.Keep) Close(animated: true);
         try { it.Run(); } catch (Exception ex) { Log.Error("Lanceur", ex); }
+        if (it.Keep) { _input.Focus(); Keyboard.Focus(_input); }
     }
 
-    private static Item ActionItem(string key, string title, string sub, string glyph, Action run) => new(title, sub, null, glyph, run, ">" + key + " ");
+    private void Goto(string text) { _input.Text = text; _input.CaretIndex = text.Length; }
+
+    private static Item ActionItem(string key, string title, string sub, string glyph, Action run, bool keep = false) => new(title, sub, null, glyph, run, ">" + key + " ", Keep: keep);
+
+    /// <summary>Sous-liste demandee : ">wallpaper", ">fond", ">scheme", ">theme"... renvoie le filtre tape apres.</summary>
+    private static bool Sub(string q, string[] names, out string filter)
+    {
+        foreach (var n in names)
+            if (q.StartsWith(">" + n, StringComparison.OrdinalIgnoreCase)) { filter = q[(n.Length + 1)..].Trim(); return true; }
+        filter = "";
+        return false;
+    }
+
+    private static readonly string[] WallpaperWords = ["wallpaper", "fonds", "fond", "wall"];
+    private static readonly string[] SchemeWords = ["scheme", "theme", "thème", "couleurs"];
 
     private List<Item> Actions() =>
     [
-        ActionItem("wallpaper", "Fonds d'écran", "Choisir un fond d'écran (et ses couleurs)", Icons.Wallpaper, () => _host.Command("launcher.open >wallpaper ")),
-        ActionItem("random", "Fond aléatoire", "Un fond d'écran au hasard dans le dossier", Icons.Casino, () => _host.Command("wallpaper.random")),
-        ActionItem("scheme", "Thème de couleurs", "dynamic, mocha, nord, gruvbox, rosepine, tokyonight", Icons.Palette, () => _host.Command("launcher.open >scheme ")),
-        ActionItem("dark", "Mode sombre", "Couleurs sombres", Icons.Dark, () => _host.Command("scheme.mode dark")),
-        ActionItem("light", "Mode clair", "Couleurs claires", Icons.Light, () => _host.Command("scheme.mode light")),
+        ActionItem("fond", "Fonds d'écran", "Choisir un fond d'écran (et ses couleurs)  ·  >fond", Icons.Wallpaper, () => Goto(">fond "), keep: true),
+        ActionItem("random", "Fond aléatoire", "Un fond d'écran au hasard dans le dossier", Icons.Casino, () => _host.Command("wallpaper.random"), keep: true),
+        ActionItem("theme", "Thème de couleurs", "dynamic, mocha, nord, gruvbox, rosepine, tokyonight  ·  >theme", Icons.Palette, () => Goto(">theme "), keep: true),
+        ActionItem("dark", "Mode sombre", "Couleurs sombres", Icons.Dark, () => _host.Command("scheme.mode dark"), keep: true),
+        ActionItem("light", "Mode clair", "Couleurs claires", Icons.Light, () => _host.Command("scheme.mode light"), keep: true),
         ActionItem("lock", "Verrouiller", "Verrouille la session", Icons.Lock, () => Launch.Power("lock")),
         ActionItem("sleep", "Mettre en veille", "", Icons.Sleep, () => Launch.Power("sleep")),
         ActionItem("logout", "Se déconnecter", "", Icons.Logout, () => _host.Command("power logout")),
@@ -155,36 +171,34 @@ public sealed class LauncherWindow : PanelWindow
         var items = new List<Item>();
         int max = App.Config.Launcher.MaxShown;
 
-        if (q.StartsWith(">wallpaper", StringComparison.OrdinalIgnoreCase))
+        if (Sub(q, WallpaperWords, out string f))
         {
-            string f = q[10..].Trim();
             string dir = App.Config.WallpapersDir;
             var files = Wallpaper.List(dir).Where(p => f.Length == 0 || Fuzzy.Score(f, Path.GetFileNameWithoutExtension(p)) > 0);
             foreach (var p in files.Take(max))
                 items.Add(new Item(Path.GetFileNameWithoutExtension(p), Path.GetDirectoryName(p) ?? "", () => ShellIcons.Thumbnail(p, 96), null,
-                    () => _host.Command($"wallpaper.set {p}"), Wide: true));
+                    () => _host.Command($"wallpaper.set {p}"), Wide: true, Keep: true));
             if (WallpaperEngine.Installed)
                 foreach (var we in WallpaperEngine.List().Where(w => f.Length == 0 || Fuzzy.Score(f, w.Title) > 0).Take(max))
                     items.Add(new Item(we.Title, "Wallpaper Engine (fond animé)", () => ShellIcons.Thumbnail(we.Preview, 96), null,
-                        () => _host.Command($"wallpaper.engine {we.Project}"), Wide: true));
-            _hint.Text = items.Count == 0 ? $"Aucune image dans {dir}" : "Entrée : appliquer le fond d'écran et ses couleurs";
+                        () => _host.Command($"wallpaper.engine {we.Project}"), Wide: true, Keep: true));
+            _hint.Text = items.Count == 0 ? $"Aucune image dans {dir}" : "Entrée : appliquer (le lanceur reste ouvert pour comparer)  ·  Échap : fermer";
         }
-        else if (q.StartsWith(">scheme", StringComparison.OrdinalIgnoreCase))
+        else if (Sub(q, SchemeWords, out f))
         {
-            string f = q[7..].Trim();
             foreach (var n in Theme.Names.Where(n => f.Length == 0 || n.Contains(f, StringComparison.OrdinalIgnoreCase)))
-                items.Add(new Item(n, n == "dynamic" ? "Couleurs tirées du fond d'écran" : "Thème fixe", null, Icons.Palette, () => _host.Command($"scheme.set {n}")));
-            _hint.Text = "Thème actuel : " + App.Config.Appearance.Scheme;
+                items.Add(new Item(n, n == "dynamic" ? "Couleurs tirées du fond d'écran" : "Thème fixe", null, Icons.Palette, () => _host.Command($"scheme.set {n}"), Keep: true));
+            _hint.Text = "Thème actuel : " + App.Config.Appearance.Scheme + "  ·  Entrée : essayer  ·  Échap : fermer";
         }
         else if (q.StartsWith('>'))
         {
-            string f = q[1..].Trim();
+            f = q[1..].Trim();
             foreach (var a in Actions())
             {
                 string key = a.Complete![1..].Trim();
                 if (f.Length == 0 || Fuzzy.Score(f, key) > 0 || Fuzzy.Score(f, a.Title) > 0) items.Add(a);
             }
-            _hint.Text = "Tab : compléter   Entrée : lancer";
+            _hint.Text = "Entrée : lancer  ·  Tab : compléter";
         }
         else
         {
