@@ -16,7 +16,7 @@ Un seul programme, léger, réécrit de zéro en C# pour Windows.
 
 | | |
 |---|---|
-| **Fenêtres en tuiles** | Vraie disposition *dwindle* de Hyprland (arbre : la nouvelle fenêtre coupe celle qui a le focus) ou *master*. Animations aux courbes Material 3 : les fenêtres apparaissent en grandissant, les bureaux glissent, la fenêtre sous la souris prend le focus. `Win` + clic pour déplacer, `Win` + clic droit pour redimensionner. |
+| **Fenêtres en tuiles** | Vraie disposition *dwindle* de Hyprland (arbre : la nouvelle fenêtre coupe en deux celle qui est sous la souris, du côté de la souris) ou *master*. Animations aux courbes Material 3 : les fenêtres apparaissent en grandissant, les bureaux glissent, la fenêtre sous la souris prend le focus. `Win` + clic pour déplacer, `Win` + clic droit pour redimensionner. |
 | **10 bureaux + bureaux spéciaux** | `Win + 1…0` pour changer. Bureaux spéciaux qui descendent par-dessus l'écran avec un voile sombre, comme sur Hyprland : musique (`Win + M`), Discord (`Win + D`), terminal déroulant (`Win + ²`). |
 | **Paramètres** | Une vraie fenêtre de réglages (`Win + Alt + S`) : préréglages d'apparence, barre, fenêtres, raccourcis modifiables en un clic, favoris, intégrations. Plus besoin d'ouvrir `shell.json`. |
 | **Barre du haut** | Musique en cours avec boutons, date, météo, processeur, mémoire, réseau. Molette = volume. |
@@ -25,14 +25,15 @@ Un seul programme, léger, réécrit de zéro en C# pour Windows.
 | **Barre** | Logo, bureaux (points ou numéros), **favoris** avec un point sous les applis ouvertes, fenêtre active, visualiseur audio, son, réseau, batterie, horloge. |
 | **Favoris** | Épingle tes applis (`Ctrl + P` dans le lanceur) : elles s'affichent dans la barre et en tête du lanceur. Clic = retrouver la fenêtre ouverte ou lancer l'appli. |
 | **Son** | Clic sur l'icône du son : volume et choix de la sortie (haut-parleurs, casque…). Visualiseur façon *cava* dans la barre et le tableau de bord. |
-| **Thème partout** | Les couleurs du shell s'appliquent aux barres de titre, à l'accent de Windows (menu Démarrer, Paramètres), au Terminal, à Spotify et Discord (sans outil externe), à VS Code, à IntelliJ (et autres IDE JetBrains) et à l'Explorateur (mode sombre, fond Mica). |
+| **Thème partout** | Les couleurs du shell s'appliquent aux barres de titre, à l'accent de Windows (menu Démarrer, Paramètres), au Terminal, à Spotify et Discord (sans Spicetify ni Vencord), à VS Code, à IntelliJ (et autres IDE JetBrains) et à l'Explorateur (mode sombre, fond Mica). |
 | **Notifications** | Façon Caelestia : cartes en haut à droite, groupées par appli, glisser pour fermer, centre de notifications avec historique (`Win + Alt + N`), ne pas déranger. |
-| **Packs d'icônes** | Papirus en un clic, ou n'importe quel thème d'icônes Linux / dossier d'images. |
-| **Wallpaper Engine** | Les couleurs suivent aussi ton fond animé ; les fonds Wallpaper Engine sont dans `>wallpaper`. |
+| **Packs d'icônes** | Papirus en un clic (environ 190 applis Windows reconnues, jeux Steam compris), ou n'importe quel thème d'icônes Linux / dossier d'images. |
+| **Jeux** | Un jeu en plein écran reste sur son bureau : il se réduit quand tu en changes et revient quand tu y retournes. |
+| **Fonds d'écran** | `>fond` dans le lanceur : carrousel de grandes vignettes façon Caelestia, avec tes images et tous tes fonds Wallpaper Engine (Workshop compris). Les couleurs suivent ton fond, même animé. |
 | **Terminal Wenexa** | En un clic, comme le terminal de Caelestia : JetBrains Mono Nerd Font, fond transparent, marges, invite Starship sur deux lignes, fastfetch encadré, suggestions PowerShell. |
 | **Cadre arrondi** | Le contour de l'écran signature de Caelestia ; les panneaux en sortent avec des raccords arrondis. |
 | **Lanceur** | Touche Windows : favoris, applications (classiques et Store), calculatrice, actions avec `>`, fonds d'écran avec `>wallpaper`, thèmes avec `>scheme`. |
-| **Tableau de bord** | `Win + N` ou souris contre le bord haut, avec des onglets comme Caelestia : *Tableau de bord* (profil, heure, calendrier, météo, musique), *Média* (pochette ronde qui tourne, visualiseur circulaire, barre de position cliquable), *Performances* (jauges), *Météo*. |
+| **Tableau de bord** | `Win + N` ou souris contre le bord haut, avec des onglets comme Caelestia : *Tableau de bord* (profil, heure, calendrier, météo, musique), *Média* (pochette ronde qui tourne, visualiseur circulaire, barre de position cliquable), *Performances* (jauges et graphiques en direct : processeur, carte graphique, mémoire, réseau, disque), *Météo* (heure par heure, 7 jours, vent, UV, lever et coucher du soleil). |
 | **Couleurs dynamiques** | Les couleurs suivent ton fond d'écran (7 styles façon Material You) ou un des 23 thèmes. Changement de fond en fondu enchaîné, couleurs qui glissent vers le nouveau thème. |
 | **Volume** | Indicateur sur le bord droit quand le son change. |
 | **Alimentation** | `Win + Échap` : verrouiller, veille, déconnexion, redémarrer, éteindre, **rester éveillé** (tasse dans la barre). |

@@ -77,7 +77,7 @@ internal static class NotificationVisuals
     public static ImageSource? AppImage(ShellNotification n)
     {
         if (string.IsNullOrWhiteSpace(n.AppId)) return null;
-        try { return ShellIcons.ForApp(n.AppId, 64); } catch { return null; }
+        try { return IconPacks.Find(n.AppName, null, n.AppId, null, 64) ?? ShellIcons.ForApp(n.AppId, 64); } catch { return null; }
     }
 
     /// <summary>Icone de l'appli (ou image du toast), arrondie ; a defaut un glyphe dans un cercle.</summary>

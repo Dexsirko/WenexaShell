@@ -16,6 +16,10 @@ namespace WenexaShell.Ui;
 /// </summary>
 public sealed class TopBarWindow : ShellWindow
 {
+    // petite pochette ronde a la place de la note quand il y en a une
+    private readonly Image _miniCover = new() { Width = 20, Height = 20, Stretch = System.Windows.Media.Stretch.UniformToFill, Margin = new Thickness(0, 0, 4, 0),
+        Clip = new System.Windows.Media.EllipseGeometry(new Point(10, 10), 10, 10), Visibility = Visibility.Collapsed, VerticalAlignment = VerticalAlignment.Center };
+    private TextBlock? _musicIcon;
     private static readonly CultureInfo Fr = CultureInfo.GetCultureInfo("fr-FR");
     private readonly ShellHost _host;
     private MonitorState _mon;
@@ -69,6 +73,8 @@ public sealed class TopBarWindow : ShellWindow
         var title = new Border { Child = _media, Background = Brushes.Transparent, Cursor = Cursors.Hand, ToolTip = "Ouvrir le lecteur (bureau musique)" };
         title.MouseLeftButtonUp += (_, _) => _host.Command("special.toggle music");
         _mediaBox.Children.Add(music);
+        _musicIcon = music;
+        _mediaBox.Children.Insert(_mediaBox.Children.IndexOf(music) + 1, _miniCover);
         _mediaBox.Children.Add(title);
         _mediaBox.Children.Add(_viz);
         _mediaBox.Children.Add(new Border { Width = 8 });
@@ -166,6 +172,10 @@ public sealed class TopBarWindow : ShellWindow
         _media.SetResourceReference(TextBlock.ForegroundProperty, has ? "OnSurface" : "OnSurfaceVariant");
         _play.Text = m.Playing ? Icons.Pause : Icons.Play;
         _viz.Visibility = m.Playing && App.Config.Bar.ShowVisualizer ? Visibility.Visible : Visibility.Collapsed;
+        bool cov = has && m.Cover != null;
+        _miniCover.Source = m.Cover;
+        _miniCover.Visibility = cov ? Visibility.Visible : Visibility.Collapsed;
+        if (_musicIcon != null) _musicIcon.Visibility = cov ? Visibility.Collapsed : Visibility.Visible;
         if (m.Playing && App.Config.Bar.ShowVisualizer && IsVisible) _viz.Start(); else _viz.Stop();
     }
 

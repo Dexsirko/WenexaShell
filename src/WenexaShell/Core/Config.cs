@@ -138,6 +138,8 @@ public sealed class IntegrationsConfig
     public bool TitleBars { get; set; } = true;
     /// <summary>Palette "Wenexa" du Terminal Windows mise a jour avec le theme.</summary>
     public bool Terminal { get; set; } = true;
+    /// <summary>Logo affiche par fastfetch dans le terminal : wenexa, windows, none, ou le chemin d'une image.</summary>
+    public string TerminalLogo { get; set; } = "wenexa";
     /// <summary>Theme Spicetify "Wenexa" pour Spotify.</summary>
     public bool Spotify { get; set; } = false;
     /// <summary>Theme CSS pour Vencord / BetterDiscord / Vesktop.</summary>
@@ -234,6 +236,7 @@ public sealed class ShellConfig
         {
             // communs aux deux prereglages
             ["Win+F"] = "window.fullscreen",
+            ["Win+Alt+F"] = "window.maximize",
             ["Win+Left"] = "window.focus left",
             ["Win+Right"] = "window.focus right",
             ["Win+Up"] = "window.focus up",

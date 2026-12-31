@@ -13,7 +13,7 @@
     <ApplicationIcon>Assets\wenexa.ico</ApplicationIcon>
     <AssemblyName>WenexaShell</AssemblyName>
     <RootNamespace>WenexaShell</RootNamespace>
-    <Version>0.4.0</Version>
+    <Version>0.5.0</Version>
     <Product>WenexaShell</Product>
     <Description>Shell Windows inspire de Caelestia : tuiles, barre, lanceur, tableau de bord.</Description>
     <Platforms>x64</Platforms>

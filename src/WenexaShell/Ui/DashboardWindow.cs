@@ -3,6 +3,7 @@ using System.Windows;
 using System.Windows.Controls;
 using System.Windows.Controls.Primitives;
 using System.Windows.Media;
+using System.Windows.Media.Animation;
 using System.Windows.Threading;
 using WenexaShell.Core;
 using WenexaShell.Services;
@@ -13,9 +14,13 @@ namespace WenexaShell.Ui;
 public sealed class DashboardWindow : PanelWindow
 {
     private static readonly CultureInfo Fr = CultureInfo.GetCultureInfo("fr-FR");
+    // glyphes Material Icons Round absents de Core/Icons.cs
+    private const string GlyphGpu = "\ue338", GlyphNetwork = "\ue8d5", GlyphDiskIo = "\ue623", GlyphChart = "\ue6e1",
+        GlyphHour = "\ue8b5", GlyphWeek = "\ue935", GlyphAlbum = "\ue019";
+
     private readonly ShellHost _host;
     private readonly DispatcherTimer _timer = new() { Interval = TimeSpan.FromSeconds(1) };
-    private readonly SystemStats _stats = new();
+    private readonly PerfSampler _perf = new();
 
     private readonly TextBlock _uptime = Kit.Text("", 13, "OnSurfaceVariant");
     private readonly TextBlock _time = Kit.Text("", 54, "Primary", FontWeights.Medium);
@@ -26,6 +31,9 @@ public sealed class DashboardWindow : PanelWindow
     private readonly TextBlock _calTitle = Kit.Text("", 15, "OnSurface", FontWeights.Medium);
     private readonly UniformGrid _cal = new() { Columns = 7 };
     private readonly Image _cover = new() { Width = 96, Height = 96, Stretch = Stretch.UniformToFill };
+    private readonly TextBlock _coverNote = Kit.Icon(Icons.Music, 46, "OnSurfaceVariant");
+    private readonly Image _coverApp = new() { Width = 22, Height = 22 };
+    private readonly Border _coverAppBadge = new() { Width = 30, Height = 30, CornerRadius = new CornerRadius(15), HorizontalAlignment = HorizontalAlignment.Right, VerticalAlignment = VerticalAlignment.Bottom, Margin = new Thickness(0, 0, 3, 3) };
     private readonly TextBlock _mTitle = Kit.Text("Rien en lecture", 15, "OnSurface", FontWeights.Medium);
     private readonly TextBlock _mArtist = Kit.Text("", 13, "OnSurfaceVariant");
     private readonly TextBlock _playIcon = Kit.Icon(Icons.Play, 26, "OnPrimary");
@@ -36,12 +44,12 @@ public sealed class DashboardWindow : PanelWindow
     private int _calOffset;
     private readonly Visualizer _viz = new(24) { Height = 34, Margin = new Thickness(0, 12, 0, 0) };
 
-    protected override Size PanelSize => new(1000, 520);
+    protected override Size PanelSize => new(1100, 600);
 
     // onglets facon Caelestia : Tableau de bord, Media, Performances, Meteo
     private static readonly (string Glyph, string Label)[] Tabs =
         [(Icons.Dashboard, "Tableau de bord"), (Icons.Music, "Média"), (Icons.Speed, "Performances"), (Icons.Cloud, "Météo")];
-    private readonly Grid _pages = new() { Height = 420, ClipToBounds = true };
+    private readonly Grid _pages = new() { Height = 500, ClipToBounds = true };
     private readonly List<(TextBlock Icon, TextBlock Label)> _tabHeads = new();
     private readonly Border _indicator = new() { Height = 3, Width = 64, CornerRadius = new CornerRadius(2), HorizontalAlignment = HorizontalAlignment.Left, VerticalAlignment = VerticalAlignment.Bottom };
     private readonly TranslateTransform _indicatorMove = new();
@@ -49,6 +57,9 @@ public sealed class DashboardWindow : PanelWindow
 
     // page Media
     private readonly Image _bigCover = new() { Stretch = Stretch.UniformToFill };
+    private readonly TextBlock _bigNote = Kit.Icon(Icons.Music, 96, "OnSurfaceVariant");
+    private readonly Image _bigApp = new() { Width = 30, Height = 30 };
+    private readonly Border _bigAppBadge = new() { Width = 48, Height = 48, CornerRadius = new CornerRadius(24), HorizontalAlignment = HorizontalAlignment.Center, VerticalAlignment = VerticalAlignment.Center, Margin = new Thickness(150, 150, 0, 0) };
     private readonly RadialVisualizer _radial = new(72) { Width = 330, Height = 330, Inner = 220 };
     private readonly Ring _coverRing = new() { Width = 236, Height = 236, Thickness = 5, Sweep = 360 };
     private readonly TextBlock _bTitle = Kit.Text("", 26, "OnSurface", FontWeights.SemiBold);
@@ -61,21 +72,33 @@ public sealed class DashboardWindow : PanelWindow
     private readonly RotateTransform _spin = new();
     private bool _seeking;
 
-    // page Performances
-    private readonly Ring _gCpu = new() { Width = 150, Height = 150, Thickness = 12 }, _gRam = new() { Width = 150, Height = 150, Thickness = 12, BrushKey = "Secondary" },
-        _gDisk = new() { Width = 150, Height = 150, Thickness = 12, BrushKey = "Tertiary" };
-    private readonly TextBlock _gCpuT = Kit.Text("", 28, "OnSurface", FontWeights.SemiBold), _gRamT = Kit.Text("", 28, "OnSurface", FontWeights.SemiBold),
-        _gDiskT = Kit.Text("", 28, "OnSurface", FontWeights.SemiBold);
-    private readonly TextBlock _gRamSub = Kit.Text("", 12, "OnSurfaceVariant"), _gDiskSub = Kit.Text("", 12, "OnSurfaceVariant"), _gCpuSub = Kit.Text("", 12, "OnSurfaceVariant");
-    private readonly TextBlock _pDown = Kit.Text("", 22, "OnSurface", FontWeights.SemiBold), _pUp = Kit.Text("", 22, "OnSurface", FontWeights.SemiBold);
-    private readonly Visualizer _netViz = new(1);
+    // page Performances : jauges rondes + graphiques des 60 dernieres secondes
+    private readonly Ring _gCpu = Gauge("Primary"), _gGpu = Gauge("Tertiary"), _gRam = Gauge("Secondary"), _gDisk = Gauge("Primary");
+    private readonly TextBlock _gCpuT = Big(), _gGpuT = Big(), _gRamT = Big(), _gDiskT = Big();
+    private readonly TextBlock _gCpuA = Line(), _gCpuB = Line(true), _gGpuA = Line(), _gGpuB = Line(true),
+        _gRamA = Line(), _gRamB = Line(true), _gDiskA = Line(), _gDiskB = Line(true);
+    private readonly LiveChart _cCpu = new(60, "Primary"), _cGpu = new(60, "Tertiary", "Secondary"), _cRam = new(60, "Secondary"),
+        _cNet = new(60, "Primary", "Secondary") { FixedMax = null, MinAutoMax = 64, Binary = true },
+        _cDisk = new(60, "Tertiary", "Primary") { FixedMax = null, MinAutoMax = 1024, Binary = true };
+    private readonly TextBlock _vCpu = Value("Primary"), _vGpu = Value("Tertiary"), _vGpuMem = Value("Secondary"), _vRam = Value("Secondary"),
+        _vDown = Value("Primary"), _vUp = Value("Secondary"), _vRead = Value("Tertiary"), _vWrite = Value("Primary");
+    private readonly TextBlock _sCpu = Sub(), _sGpu = Sub(), _sRam = Sub(), _sNet = Sub(), _sDisk = Sub();
 
     // page Meteo
-    private readonly TextBlock _wBigIcon = Kit.Icon(Icons.Cloud, 120, "Primary");
-    private readonly TextBlock _wBigTemp = Kit.Text("", 72, "OnSurface", FontWeights.Light);
-    private readonly TextBlock _wBigDesc = Kit.Text("", 18, "OnSurfaceVariant");
-    private readonly TextBlock _wPlace = Kit.Text("", 14, "Outline");
-    private readonly StackPanel _wDetails = new() { Orientation = Orientation.Horizontal, HorizontalAlignment = HorizontalAlignment.Center, Margin = new Thickness(0, 24, 0, 0) };
+    private readonly Grid _wContent = new();
+    private readonly Border _wMessage = new() { HorizontalAlignment = HorizontalAlignment.Center, VerticalAlignment = VerticalAlignment.Center };
+    private readonly TextBlock _wMsgIcon = Kit.Icon(Icons.Cloud, 64, "Primary"), _wMsgTitle = Kit.Text("", 20, "OnSurface", FontWeights.Medium), _wMsgText = Kit.Text("", 13, "OnSurfaceVariant");
+    private readonly TextBlock _wBigIcon = Kit.Icon(Icons.Cloud, 92, "Primary");
+    private readonly TextBlock _wBigTemp = Kit.Text("", 62, "OnSurface", FontWeights.Light);
+    private readonly TextBlock _wBigDesc = Kit.Text("", 16, "OnSurface", FontWeights.Medium);
+    private readonly TextBlock _wFeels = Kit.Text("", 13, "OnSurfaceVariant"), _wMinMax = Kit.Text("", 13, "OnSurfaceVariant");
+    private readonly TextBlock _wPlace = Kit.Text("", 13, "OnSurfaceVariant", FontWeights.Medium), _wUpdated = Kit.Text("", 11, "Outline");
+    private readonly List<(TextBlock Icon, TextBlock Value, TextBlock Sub)> _wTiles = new();
+    private readonly RotateTransform _windArrow = new();
+    private readonly HourlyStrip _hourly = new();
+    private readonly ScrollViewer _hourlyScroll = new() { HorizontalScrollBarVisibility = ScrollBarVisibility.Hidden, VerticalScrollBarVisibility = ScrollBarVisibility.Disabled };
+    private readonly UniformGrid _daily = new() { Columns = 1 };
+    private bool _weatherBusy;
 
     public DashboardWindow(ShellHost host) : base("top")
     {
@@ -85,15 +108,26 @@ public sealed class DashboardWindow : PanelWindow
         foreach (var p in new[] { _mProgress, _cpu, _ram, _disk }) p.Style = (Style)Application.Current.FindResource("Bar");
         _ram.SetResourceReference(ForegroundProperty, "Secondary");
         _disk.SetResourceReference(ForegroundProperty, "Tertiary");
+        _cNet.ScaleLabel = Speed;
+        _cDisk.ScaleLabel = Speed;
         Body.Child = BuildTabs();
         Body.Padding = new Thickness(12, 6, 12, 12);
         _host.Media.Changed += () => { if (IsOpen) UpdateMedia(); };
-        // molette sur les onglets = changer d'onglet (comme Caelestia)
+        _host.Weather.Updated += () => { if (IsOpen) UpdateWeatherUi(); };
         _seek.ValueChanged += v => { _seeking = true; _bPos.Text = Fmt(_host.Media.Length * v); _seekTimer.Stop(); _seekTimer.Start(); };
         _seekTimer.Tick += (_, _) => { _seekTimer.Stop(); _host.Media.Seek(_host.Media.Length * _seek.Value); _seeking = false; };
+        // historique leger en continu (processeur, memoire, reseau, disque) ; la carte graphique seulement tableau de bord ouvert
+        _perf.Sampled += OnSample;
+        _perf.Start();
     }
 
     private readonly DispatcherTimer _seekTimer = new() { Interval = TimeSpan.FromMilliseconds(250) };
+
+    private static Ring Gauge(string brush) => new() { Width = 92, Height = 92, Thickness = 9, BrushKey = brush };
+    private static TextBlock Big() { var t = Kit.Text("–", 20, "OnSurface", FontWeights.SemiBold); t.TextTrimming = TextTrimming.None; return t; }
+    private static TextBlock Line(bool faint = false) => Kit.Text("", 12, faint ? "Outline" : "OnSurfaceVariant");
+    private static TextBlock Value(string brush) { var t = Kit.Text("–", 15, brush, FontWeights.SemiBold); t.TextTrimming = TextTrimming.None; return t; }
+    private static TextBlock Sub() => Kit.Text("", 11.5, "Outline");
 
     private UIElement BuildTabs()
     {
@@ -136,6 +170,7 @@ public sealed class DashboardWindow : PanelWindow
         DockPanel.SetDock(heads, Dock.Top);
         dock.Children.Add(heads);
         dock.Children.Add(_pages);
+        // molette sur les onglets = changer d'onglet (comme Caelestia)
         dock.PreviewMouseWheel += (_, e) =>
         {
             if (e.OriginalSource is DependencyObject d && IsInside(d, heads)) { ShowTab(Math.Clamp(_tab + (e.Delta < 0 ? 1 : -1), 0, Tabs.Length - 1)); e.Handled = true; }
@@ -160,15 +195,16 @@ public sealed class DashboardWindow : PanelWindow
         UpdateTabHeads();
         MoveIndicator(true);
         var dur = Motion.Ms(380);
-        var outA = new System.Windows.Media.Animation.DoubleAnimation(1, 0, Motion.Ms(140));
+        var outA = new DoubleAnimation(1, 0, Motion.Ms(140));
         outA.Completed += (_, _) => { if (_pages.Children.IndexOf(oldPage) != _tab) oldPage.Visibility = Visibility.Collapsed; };
         oldPage.BeginAnimation(OpacityProperty, outA);
         newPage.Visibility = Visibility.Visible;
-        newPage.BeginAnimation(OpacityProperty, new System.Windows.Media.Animation.DoubleAnimation(0, 1, dur) { EasingFunction = Motion.EmphasizedDecel });
+        newPage.BeginAnimation(OpacityProperty, new DoubleAnimation(0, 1, dur) { EasingFunction = Motion.EmphasizedDecel });
         ((TranslateTransform)newPage.RenderTransform).BeginAnimation(TranslateTransform.XProperty,
-            new System.Windows.Media.Animation.DoubleAnimation(60 * dir, 0, dur) { EasingFunction = Motion.EmphasizedDecel });
+            new DoubleAnimation(60 * dir, 0, dur) { EasingFunction = Motion.EmphasizedDecel });
         UpdateMedia();
         Tick();
+        if (_perf.Last is { } s) ShowSample(s);
         if (_tab == 3) _ = UpdateWeatherAsync();
     }
 
@@ -188,19 +224,26 @@ public sealed class DashboardWindow : PanelWindow
         double col = g.ActualWidth / Tabs.Length;
         double x = col * _tab + (col - _indicator.Width) / 2;
         if (!animate) { _indicatorMove.BeginAnimation(TranslateTransform.XProperty, null); _indicatorMove.X = x; return; }
-        _indicatorMove.BeginAnimation(TranslateTransform.XProperty, new System.Windows.Media.Animation.DoubleAnimation(x, Motion.Ms(420)) { EasingFunction = Motion.EmphasizedDecel });
+        _indicatorMove.BeginAnimation(TranslateTransform.XProperty, new DoubleAnimation(x, Motion.Ms(420)) { EasingFunction = Motion.EmphasizedDecel });
     }
 
     private static string Fmt(TimeSpan t) => t.TotalHours >= 1 ? t.ToString(@"h\:mm\:ss") : $"{(int)t.TotalMinutes}:{t.Seconds:00}";
+
+    // ------------------------------------------------------------------ Media
 
     /// <summary>Lecteur facon Caelestia : pochette ronde qui tourne, visualiseur en cercle, progression autour.</summary>
     private FrameworkElement BuildMedia()
     {
         var grid = new Grid();
-        grid.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(400) });
+        grid.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(420) });
         grid.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
 
-        var coverDisc = new Border { Width = 210, Height = 210, CornerRadius = new CornerRadius(105), ClipToBounds = true, Child = _bigCover };
+        // disque : note de musique tant qu'il n'y a pas de pochette
+        _bigNote.HorizontalAlignment = HorizontalAlignment.Center; _bigNote.VerticalAlignment = VerticalAlignment.Center;
+        var discContent = new Grid();
+        discContent.Children.Add(_bigNote);
+        discContent.Children.Add(_bigCover);
+        var coverDisc = new Border { Width = 210, Height = 210, CornerRadius = new CornerRadius(105), ClipToBounds = true, Child = discContent };
         coverDisc.SetResourceReference(Border.BackgroundProperty, "SurfaceHigh");
         coverDisc.Clip = new EllipseGeometry(new Point(105, 105), 105, 105);
         coverDisc.RenderTransformOrigin = new Point(0.5, 0.5);
@@ -210,9 +253,15 @@ public sealed class DashboardWindow : PanelWindow
         _coverRing.HorizontalAlignment = HorizontalAlignment.Center; _coverRing.VerticalAlignment = VerticalAlignment.Center;
         stage.Children.Add(_coverRing);
         stage.Children.Add(coverDisc);
+        // icone de l'appli qui joue, en badge (ne tourne pas)
+        _bigApp.HorizontalAlignment = HorizontalAlignment.Center; _bigApp.VerticalAlignment = VerticalAlignment.Center;
+        _bigAppBadge.Child = _bigApp;
+        _bigAppBadge.SetResourceReference(Border.BackgroundProperty, "SurfaceContainer");
+        _bigAppBadge.Visibility = Visibility.Collapsed;
+        stage.Children.Add(_bigAppBadge);
         grid.Children.Add(stage);
 
-        var info = new StackPanel { VerticalAlignment = VerticalAlignment.Center, Margin = new Thickness(10, 0, 30, 0) };
+        var info = new StackPanel { VerticalAlignment = VerticalAlignment.Center, Margin = new Thickness(10, 0, 40, 0) };
         _bTitle.TextWrapping = TextWrapping.Wrap; _bTitle.MaxHeight = 72;
         info.Children.Add(_bSource);
         info.Children.Add(_bTitle);
@@ -248,77 +297,398 @@ public sealed class DashboardWindow : PanelWindow
         return grid;
     }
 
-    private FrameworkElement Gauge(Ring ring, TextBlock value, string glyph, string name, TextBlock sub, string brush)
+    // ------------------------------------------------------------------ Performances
+
+    /// <summary>Carte avec jauge ronde : valeur au centre, nom et deux lignes de details a droite.</summary>
+    private static FrameworkElement GaugeCard(Ring ring, TextBlock value, string glyph, string brush, string name, TextBlock a, TextBlock b)
     {
-        var center = new StackPanel { HorizontalAlignment = HorizontalAlignment.Center, VerticalAlignment = VerticalAlignment.Center };
-        var ic = Kit.Icon(glyph, 22, brush); ic.HorizontalAlignment = HorizontalAlignment.Center;
-        value.HorizontalAlignment = HorizontalAlignment.Center;
-        center.Children.Add(ic); center.Children.Add(value);
-        var g = new Grid { Width = 150, Height = 150, HorizontalAlignment = HorizontalAlignment.Center };
-        g.Children.Add(ring); g.Children.Add(center);
-        var st = new StackPanel { HorizontalAlignment = HorizontalAlignment.Center };
-        st.Children.Add(g);
-        var n = Kit.Text(name, 15, "OnSurface", FontWeights.Medium); n.HorizontalAlignment = HorizontalAlignment.Center; n.Margin = new Thickness(0, 10, 0, 2);
-        sub.HorizontalAlignment = HorizontalAlignment.Center;
-        st.Children.Add(n); st.Children.Add(sub);
-        return Kit.Card(st, padding: 18);
+        var g = new Grid { Width = 92, Height = 92 };
+        value.HorizontalAlignment = HorizontalAlignment.Center; value.VerticalAlignment = VerticalAlignment.Center;
+        g.Children.Add(ring); g.Children.Add(value);
+        var head = new StackPanel { Orientation = Orientation.Horizontal, Margin = new Thickness(0, 0, 0, 4) };
+        var ic = Kit.Icon(glyph, 18, brush); ic.VerticalAlignment = VerticalAlignment.Center;
+        var n = Kit.Text(name, 15, "OnSurface", FontWeights.Medium); n.Margin = new Thickness(6, 0, 0, 0); n.VerticalAlignment = VerticalAlignment.Center;
+        head.Children.Add(ic); head.Children.Add(n);
+        var text = new StackPanel { VerticalAlignment = VerticalAlignment.Center, Margin = new Thickness(14, 0, 0, 0) };
+        text.Children.Add(head); text.Children.Add(a); text.Children.Add(b);
+        b.Margin = new Thickness(0, 2, 0, 0);
+        var dock = new DockPanel();
+        DockPanel.SetDock(g, Dock.Left);
+        dock.Children.Add(g); dock.Children.Add(text);
+        return Kit.Card(dock, padding: 12);
+    }
+
+    /// <summary>Carte avec graphique : titre, valeurs actuelles (couleur de chaque courbe), resume et graphe.</summary>
+    private static FrameworkElement ChartCard(string glyph, string brush, string title, LiveChart chart, TextBlock sub, params (string Legend, TextBlock Value)[] values)
+    {
+        var head = new DockPanel();
+        var ic = Kit.Icon(glyph, 18, brush); ic.VerticalAlignment = VerticalAlignment.Center;
+        var t = Kit.Text(title, 14, "OnSurface", FontWeights.Medium); t.Margin = new Thickness(8, 0, 0, 0); t.VerticalAlignment = VerticalAlignment.Center;
+        var right = new StackPanel { Orientation = Orientation.Horizontal, VerticalAlignment = VerticalAlignment.Center };
+        foreach (var (legend, v) in values)
+        {
+            if (legend.Length > 0)
+            {
+                var l = Kit.Text(legend, 11.5, "OnSurfaceVariant"); l.VerticalAlignment = VerticalAlignment.Bottom; l.Margin = new Thickness(12, 0, 4, 1);
+                right.Children.Add(l);
+            }
+            else v.Margin = new Thickness(12, 0, 0, 0);
+            v.VerticalAlignment = VerticalAlignment.Center;
+            right.Children.Add(v);
+        }
+        DockPanel.SetDock(ic, Dock.Left); DockPanel.SetDock(right, Dock.Right);
+        head.Children.Add(ic); head.Children.Add(right); head.Children.Add(t);
+        sub.Margin = new Thickness(0, 2, 0, 6);
+        var dock = new DockPanel();
+        DockPanel.SetDock(head, Dock.Top); DockPanel.SetDock(sub, Dock.Top);
+        dock.Children.Add(head); dock.Children.Add(sub);
+        // le graphe deborde dans le rembourrage de la carte pour aller jusqu'aux bords (comme Caelestia)
+        var chartHost = new Border { Child = chart, Margin = new Thickness(-14, 0, -14, -14), ClipToBounds = true, CornerRadius = new CornerRadius(0, 0, 18, 18) };
+        chartHost.SizeChanged += (_, e) => chartHost.Clip = new RectangleGeometry(new Rect(0, -40, e.NewSize.Width, e.NewSize.Height + 40), 18, 18);
+        dock.Children.Add(chartHost);
+        return Kit.Card(dock, padding: 14);
     }
 
     private FrameworkElement BuildPerformance()
     {
         var grid = new Grid();
         for (int i = 0; i < 3; i++) grid.ColumnDefinitions.Add(new ColumnDefinition());
-        grid.RowDefinitions.Add(new RowDefinition { Height = new GridLength(1, GridUnitType.Star) });
         grid.RowDefinitions.Add(new RowDefinition { Height = GridLength.Auto });
-        Place(grid, Gauge(_gCpu, _gCpuT, Icons.Cpu, "Processeur", _gCpuSub, "Primary"), 0, 0);
-        Place(grid, Gauge(_gRam, _gRamT, Icons.Memory, "Mémoire", _gRamSub, "Secondary"), 1, 0);
-        Place(grid, Gauge(_gDisk, _gDiskT, Icons.Storage, "Disque", _gDiskSub, "Tertiary"), 2, 0);
-        var net = new Grid();
-        net.ColumnDefinitions.Add(new ColumnDefinition()); net.ColumnDefinitions.Add(new ColumnDefinition());
-        FrameworkElement Speed(string glyph, string label, TextBlock value, string brush)
-        {
-            var row = new StackPanel { Orientation = Orientation.Horizontal, HorizontalAlignment = HorizontalAlignment.Center };
-            var ic = Kit.Icon(glyph, 30, brush); ic.VerticalAlignment = VerticalAlignment.Center;
-            var t = new StackPanel { Margin = new Thickness(12, 0, 0, 0) };
-            t.Children.Add(Kit.Text(label, 12, "OnSurfaceVariant")); t.Children.Add(value);
-            row.Children.Add(ic); row.Children.Add(t);
-            return row;
-        }
-        var d = Speed(Icons.ArrowDown, "Réception", _pDown, "Primary");
-        var u = Speed(Icons.ArrowUp, "Envoi", _pUp, "Secondary");
-        Grid.SetColumn(u, 1);
-        net.Children.Add(d); net.Children.Add(u);
-        var card = Kit.Card(net, padding: 18);
-        Grid.SetRow(card, 1); Grid.SetColumnSpan(card, 3);
-        grid.Children.Add(card);
+        grid.RowDefinitions.Add(new RowDefinition { Height = new GridLength(1, GridUnitType.Star) });
+        grid.RowDefinitions.Add(new RowDefinition { Height = new GridLength(1, GridUnitType.Star) });
+
+        var gauges = new UniformGrid { Columns = 4, Rows = 1 };
+        gauges.Children.Add(GaugeCard(_gCpu, _gCpuT, Icons.Cpu, "Primary", "Processeur", _gCpuA, _gCpuB));
+        gauges.Children.Add(GaugeCard(_gGpu, _gGpuT, GlyphGpu, "Tertiary", "GPU", _gGpuA, _gGpuB));
+        gauges.Children.Add(GaugeCard(_gRam, _gRamT, Icons.Memory, "Secondary", "Mémoire", _gRamA, _gRamB));
+        gauges.Children.Add(GaugeCard(_gDisk, _gDiskT, Icons.Storage, "Primary", "Stockage", _gDiskA, _gDiskB));
+        Grid.SetColumnSpan(gauges, 3);
+        grid.Children.Add(gauges);
+        _gCpuA.Text = HardwareInfo.CpuShortName;
+        _gGpuA.Text = HardwareInfo.GpuShortName;
+        _gCpuA.ToolTip = HardwareInfo.CpuName; _gGpuA.ToolTip = HardwareInfo.GpuName;
+
+        Place(grid, ChartCard(Icons.Cpu, "Primary", "Processeur", _cCpu, _sCpu, ("", _vCpu)), 0, 1);
+        Place(grid, ChartCard(GlyphGpu, "Tertiary", "Carte graphique", _cGpu, _sGpu, ("Calcul", _vGpu), ("Vidéo", _vGpuMem)), 1, 1);
+        Place(grid, ChartCard(Icons.Memory, "Secondary", "Mémoire", _cRam, _sRam, ("", _vRam)), 2, 1);
+        var net = ChartCard(GlyphNetwork, "Primary", "Réseau", _cNet, _sNet, ("Réception", _vDown), ("Envoi", _vUp));
+        Place(grid, net, 0, 2);
+        Grid.SetColumnSpan(net, 2);
+        Place(grid, ChartCard(GlyphDiskIo, "Tertiary", "Disque", _cDisk, _sDisk, ("Lecture", _vRead), ("Écriture", _vWrite)), 2, 2);
         return grid;
     }
 
-    private FrameworkElement BuildWeather()
+    private void OnSample(PerfSample s)
     {
-        var st = new StackPanel { HorizontalAlignment = HorizontalAlignment.Center, VerticalAlignment = VerticalAlignment.Center };
-        var row = new StackPanel { Orientation = Orientation.Horizontal, HorizontalAlignment = HorizontalAlignment.Center };
-        _wBigIcon.VerticalAlignment = VerticalAlignment.Center;
-        var t = new StackPanel { VerticalAlignment = VerticalAlignment.Center, Margin = new Thickness(24, 0, 0, 0) };
-        _wBigTemp.TextTrimming = TextTrimming.None;
-        t.Children.Add(_wBigTemp); t.Children.Add(_wBigDesc); t.Children.Add(_wPlace);
-        row.Children.Add(_wBigIcon); row.Children.Add(t);
-        st.Children.Add(row);
-        st.Children.Add(_wDetails);
-        return st;
+        // les graphiques gardent l'historique meme ferme (dessin seulement quand ils sont visibles)
+        _cCpu.Push(s.Cpu);
+        _cRam.Push(s.Memory);
+        _cNet.Push(s.DownKbps, s.UpKbps);
+        _cDisk.Push((s.DiskReadBps ?? 0) / 1024, (s.DiskWriteBps ?? 0) / 1024);
+        if (s.Gpu is double gpu)
+            _cGpu.Push(gpu, s.GpuMemUsedGb is double u && s.GpuMemTotalGb is double t && t > 0 ? u / t : 0);
+        if (IsOpen) ShowSample(s);
     }
 
-    private UIElement WeatherChip(string glyph, string label, string value)
+    private void ShowSample(PerfSample s)
     {
-        var s = new StackPanel { HorizontalAlignment = HorizontalAlignment.Center };
-        var ic = Kit.Icon(glyph, 22, "Primary"); ic.HorizontalAlignment = HorizontalAlignment.Center;
-        var v = Kit.Text(value, 18, "OnSurface", FontWeights.Medium); v.HorizontalAlignment = HorizontalAlignment.Center;
-        var l = Kit.Text(label, 12, "OnSurfaceVariant"); l.HorizontalAlignment = HorizontalAlignment.Center;
-        s.Children.Add(ic); s.Children.Add(v); s.Children.Add(l);
-        var card = Kit.Card(s, padding: 14);
-        card.Width = 130; card.Margin = new Thickness(6, 0, 6, 0);
-        return card;
+        // premier onglet
+        _cpu.Value = s.Cpu; _cpuText.Text = $"{s.Cpu:P0}";
+        _ram.Value = s.Memory; _ramText.Text = $"{s.MemUsedGb:0.0} / {s.MemTotalGb:0} Go";
+        _disk.Value = s.DiskUsed; _diskText.Text = $"{s.DiskFreeGb:0} Go libres";
+        _netText.Text = $"↓ {Speed(s.DownKbps)}    ↑ {Speed(s.UpKbps)}";
+        if (_tab != 2) return;
+
+        string Pct(double v) => $"{v * 100:0} %";
+        _gCpu.Value = s.Cpu; _gCpuT.Text = Pct(s.Cpu);
+        _gCpuB.Text = string.Join(" · ", new[]
+        {
+            s.CpuGhz is double ghz && ghz > 0.1 ? $"{ghz.ToString("0.00", Fr)} GHz" : null,
+            $"{Environment.ProcessorCount} threads",
+        }.Where(x => x != null));
+        _gCpuB.ToolTip = s.Processes > 0 ? $"{s.Processes} processus" : null;
+        _gRam.Value = s.Memory; _gRamT.Text = Pct(s.Memory);
+        _gRamA.Text = $"{s.MemUsedGb.ToString("0.0", Fr)} / {s.MemTotalGb:0} Go utilisés";
+        _gRamB.Text = $"{(s.MemTotalGb - s.MemUsedGb).ToString("0.0", Fr)} Go disponibles";
+        double diskTotal = s.DiskUsed < 1 ? s.DiskFreeGb / (1 - s.DiskUsed) : 0;
+        _gDisk.Value = s.DiskUsed; _gDiskT.Text = Pct(s.DiskUsed);
+        _gDiskA.Text = diskTotal > 0 ? $"{Size(s.DiskFreeGb)} libres / {Size(diskTotal)}" : $"{Size(s.DiskFreeGb)} libres";
+        _gDiskB.Text = s.DiskActive is double act ? $"Activité {act * 100:0} % · {SystemDrive}" : SystemDrive;
+        if (s.Gpu is double gpu)
+        {
+            _gGpu.Value = gpu; _gGpuT.Text = Pct(gpu);
+            _gGpuB.Text = s.GpuMemUsedGb is double used
+                ? s.GpuMemTotalGb is double tot ? $"VRAM {used.ToString("0.0", Fr)} / {tot:0} Go" : $"VRAM {used.ToString("0.0", Fr)} Go"
+                : "VRAM indisponible";
+            _vGpu.Text = Pct(gpu);
+            _vGpuMem.Text = s.GpuMemUsedGb is double u ? $"{u.ToString("0.0", Fr)} Go" : "–";
+        }
+        else if (_cGpu.Count == 0) { _gGpuT.Text = "…"; _gGpuB.Text = "Mesure en cours…"; }
+
+        _vCpu.Text = Pct(s.Cpu);
+        _vRam.Text = $"{s.MemUsedGb.ToString("0.0", Fr)} Go";
+        _vDown.Text = Speed(s.DownKbps); _vUp.Text = Speed(s.UpKbps);
+        _vRead.Text = Speed((s.DiskReadBps ?? 0) / 1024); _vWrite.Text = Speed((s.DiskWriteBps ?? 0) / 1024);
+
+        string Window(LiveChart c) => c.Count >= 60 ? "60 s" : $"{Math.Max(1, c.Count)} s";
+        var (cpuAvg, cpuPeak) = _cCpu.Stats();
+        _sCpu.Text = $"Moyenne {Pct(cpuAvg)} · pic {Pct(cpuPeak)} sur {Window(_cCpu)}";
+        var (gpuAvg, gpuPeak) = _cGpu.Stats();
+        _sGpu.Text = _cGpu.Count > 0 ? $"Moyenne {Pct(gpuAvg)} · pic {Pct(gpuPeak)} sur {Window(_cGpu)}" : "Compteurs de la carte graphique…";
+        var (ramAvg, ramPeak) = _cRam.Stats();
+        _sRam.Text = $"Moyenne {Pct(ramAvg)} · pic {Pct(ramPeak)} sur {Window(_cRam)}";
+        var (_, downPeak) = _cNet.Stats(0); var (_, upPeak) = _cNet.Stats(1);
+        _sNet.Text = $"Pic sur {Window(_cNet)} : ↓ {Speed(downPeak)} · ↑ {Speed(upPeak)}";
+        var (_, readPeak) = _cDisk.Stats(0); var (_, writePeak) = _cDisk.Stats(1);
+        _sDisk.Text = $"Pic : lecture {Speed(readPeak)} · écriture {Speed(writePeak)}";
     }
+
+    private static readonly string SystemDrive = (System.IO.Path.GetPathRoot(Environment.SystemDirectory) ?? "C:\\").TrimEnd('\\');
+    private static string Size(double gb) => gb >= 1000 ? $"{(gb / 1024).ToString("0.#", Fr)} To" : $"{gb:0} Go";
+
+    // ------------------------------------------------------------------ Meteo
+
+    private FrameworkElement BuildWeather()
+    {
+        var grid = _wContent;
+        grid.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(300) });
+        grid.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
+        grid.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(350) });
+        grid.RowDefinitions.Add(new RowDefinition { Height = new GridLength(1, GridUnitType.Star) });
+        grid.RowDefinitions.Add(new RowDefinition { Height = GridLength.Auto });
+
+        // conditions actuelles
+        var top = new StackPanel { Orientation = Orientation.Horizontal };
+        _wBigIcon.VerticalAlignment = VerticalAlignment.Center;
+        _wBigTemp.TextTrimming = TextTrimming.None;
+        _wBigTemp.VerticalAlignment = VerticalAlignment.Center;
+        _wBigTemp.Margin = new Thickness(10, 0, 0, 0);
+        top.Children.Add(_wBigIcon); top.Children.Add(_wBigTemp);
+        var cur = new DockPanel();
+        DockPanel.SetDock(top, Dock.Top);
+        cur.Children.Add(top);
+        _wBigDesc.Margin = new Thickness(2, 4, 0, 0);
+        _wFeels.Margin = new Thickness(2, 6, 0, 0);
+        _wMinMax.Margin = new Thickness(2, 2, 0, 0);
+        foreach (var t in new[] { _wBigDesc, _wFeels, _wMinMax }) { DockPanel.SetDock(t, Dock.Top); cur.Children.Add(t); }
+        var place = new DockPanel { VerticalAlignment = VerticalAlignment.Bottom };
+        var pin = Kit.Icon(WeatherText.Location, 16, "Primary"); pin.VerticalAlignment = VerticalAlignment.Center;
+        var refresh = Kit.Ghost(Kit.Icon(Icons.Refresh, 18, "OnSurfaceVariant"), () => _ = UpdateWeatherAsync(force: true), "Actualiser la météo", 4);
+        var names = new StackPanel { Margin = new Thickness(6, 0, 0, 0), VerticalAlignment = VerticalAlignment.Center };
+        names.Children.Add(_wPlace); names.Children.Add(_wUpdated);
+        DockPanel.SetDock(pin, Dock.Left); DockPanel.SetDock(refresh, Dock.Right);
+        place.Children.Add(pin); place.Children.Add(refresh); place.Children.Add(names);
+        cur.Children.Add(place);
+        Place(grid, Kit.Card(cur, padding: 16), 0, 0);
+
+        // details
+        var tiles = new UniformGrid { Columns = 2, Rows = 3 };
+        foreach (var (glyph, label) in new[] { (WeatherText.Navigation, "Vent"), (WeatherText.Drop, "Humidité"), (WeatherText.Pressure, "Pression"),
+                     (WeatherText.Uv, "Indice UV"), (WeatherText.Visibility, "Visibilité"), (WeatherText.Twilight, "Soleil") })
+            tiles.Children.Add(Tile(glyph, label));
+        _wTiles[0].Icon.RenderTransformOrigin = new Point(0.5, 0.5);
+        _wTiles[0].Icon.RenderTransform = _windArrow;
+        Place(grid, tiles, 1, 0);
+
+        // heure par heure
+        _hourlyScroll.Content = _hourly;
+        SmoothScroll.Horizontal(_hourlyScroll);
+        var hHead = new DockPanel { Margin = new Thickness(0, 0, 0, 4) };
+        var hIc = Kit.Icon(GlyphHour, 18, "Primary"); hIc.VerticalAlignment = VerticalAlignment.Center;
+        var hT = Kit.Text("Prochaines 24 heures", 14, "OnSurface", FontWeights.Medium); hT.Margin = new Thickness(8, 0, 0, 0); hT.VerticalAlignment = VerticalAlignment.Center;
+        var arrows = new StackPanel { Orientation = Orientation.Horizontal };
+        arrows.Children.Add(Kit.Ghost(Kit.Icon(Icons.Left, 20, "OnSurfaceVariant"), () => SmoothScroll.By(_hourlyScroll, -_hourlyScroll.ViewportWidth * 0.8), "Plus tôt", 2));
+        arrows.Children.Add(Kit.Ghost(Kit.Icon(Icons.Right, 20, "OnSurfaceVariant"), () => SmoothScroll.By(_hourlyScroll, _hourlyScroll.ViewportWidth * 0.8), "Plus tard", 2));
+        DockPanel.SetDock(hIc, Dock.Left); DockPanel.SetDock(arrows, Dock.Right);
+        hHead.Children.Add(hIc); hHead.Children.Add(arrows); hHead.Children.Add(hT);
+        var hourly = new DockPanel();
+        DockPanel.SetDock(hHead, Dock.Top);
+        hourly.Children.Add(hHead);
+        hourly.Children.Add(_hourlyScroll);
+        var hourlyCard = Kit.Card(hourly, padding: 14);
+        hourlyCard.Padding = new Thickness(14, 10, 14, 10);
+        Place(grid, hourlyCard, 0, 1);
+        Grid.SetColumnSpan(hourlyCard, 2);
+
+        // 7 jours
+        var dHead = new StackPanel { Orientation = Orientation.Horizontal, Margin = new Thickness(0, 0, 0, 6) };
+        var dIc = Kit.Icon(GlyphWeek, 18, "Primary"); dIc.VerticalAlignment = VerticalAlignment.Center;
+        var dT = Kit.Text("Prévisions sur 7 jours", 14, "OnSurface", FontWeights.Medium); dT.Margin = new Thickness(8, 0, 0, 0); dT.VerticalAlignment = VerticalAlignment.Center;
+        dHead.Children.Add(dIc); dHead.Children.Add(dT);
+        var daily = new DockPanel();
+        DockPanel.SetDock(dHead, Dock.Top);
+        daily.Children.Add(dHead);
+        daily.Children.Add(_daily);
+        var dailyCard = Kit.Card(daily, padding: 14);
+        Place(grid, dailyCard, 2, 0);
+        Grid.SetRowSpan(dailyCard, 2);
+
+        // message (pas de ville, chargement, erreur)
+        var msg = new StackPanel { HorizontalAlignment = HorizontalAlignment.Center };
+        foreach (var t in new FrameworkElement[] { _wMsgIcon, _wMsgTitle, _wMsgText }) { t.HorizontalAlignment = HorizontalAlignment.Center; msg.Children.Add(t); }
+        _wMsgTitle.Margin = new Thickness(0, 8, 0, 4);
+        _wMsgText.TextAlignment = TextAlignment.Center; _wMsgText.TextWrapping = TextWrapping.Wrap; _wMsgText.MaxWidth = 420;
+        var buttons = new StackPanel { Orientation = Orientation.Horizontal, HorizontalAlignment = HorizontalAlignment.Center, Margin = new Thickness(0, 18, 0, 0) };
+        buttons.Children.Add(Buttons.Filled(Icons.Refresh, "Réessayer", () => _ = UpdateWeatherAsync(force: true)));
+        buttons.Children.Add(Buttons.Filled(Icons.Settings, "Paramètres", () => { Close(animated: false); _host.Command("settings.open"); }, primary: false));
+        msg.Children.Add(buttons);
+        _wMessage.Child = Kit.Card(msg, padding: 28);
+
+        var page = new Grid();
+        page.Children.Add(_wContent);
+        page.Children.Add(_wMessage);
+        return page;
+    }
+
+    private Border Tile(string glyph, string label)
+    {
+        var round = new Border { Width = 38, Height = 38, CornerRadius = new CornerRadius(19), VerticalAlignment = VerticalAlignment.Center };
+        round.SetResourceReference(Border.BackgroundProperty, "SurfaceHigh");
+        var ic = Kit.Icon(glyph, 20, "Primary");
+        ic.HorizontalAlignment = HorizontalAlignment.Center; ic.VerticalAlignment = VerticalAlignment.Center;
+        round.Child = ic;
+        var value = Kit.Text("–", 17, "OnSurface", FontWeights.Medium);
+        var sub = Kit.Text("", 11.5, "Outline");
+        var text = new StackPanel { VerticalAlignment = VerticalAlignment.Center, Margin = new Thickness(12, 0, 0, 0) };
+        text.Children.Add(Kit.Text(label, 11.5, "OnSurfaceVariant"));
+        text.Children.Add(value);
+        text.Children.Add(sub);
+        var dock = new DockPanel();
+        DockPanel.SetDock(round, Dock.Left);
+        dock.Children.Add(round); dock.Children.Add(text);
+        _wTiles.Add((ic, value, sub));
+        return Kit.Card(dock, padding: 12);
+    }
+
+    private void ShowWeatherMessage(string glyph, string title, string text)
+    {
+        _wMsgIcon.Text = glyph; _wMsgTitle.Text = title; _wMsgText.Text = text;
+        _wMessage.Visibility = Visibility.Visible;
+        _wContent.Visibility = Visibility.Hidden;
+    }
+
+    private static string Cap(string s) => s.Length > 0 ? char.ToUpper(s[0], Fr) + s[1..] : s;
+    private static string Deg(double? v) => v is double d ? $"{Math.Round(d):0}°" : "–";
+
+    /// <summary>Remplit la page Meteo et la carte du premier onglet avec les dernieres donnees.</summary>
+    private void UpdateWeatherUi()
+    {
+        var w = _host.Weather;
+        string city = App.Config.Dashboard.WeatherLocation;
+        if (string.IsNullOrWhiteSpace(city))
+        {
+            _wIcon.Text = Icons.Sunny; _wTemp.Text = "Météo"; _wDesc.Text = "Ajoute ta ville dans\nles paramètres (Météo)";
+            ShowWeatherMessage(WeatherText.Location, "Aucune ville choisie", "Indique ta ville (ou « auto ») dans les paramètres, section Météo, pour voir les prévisions ici.");
+            return;
+        }
+        if (w.Temperature is not double t)
+        {
+            if (_weatherBusy) { _wTemp.Text = "…"; _wDesc.Text = city; ShowWeatherMessage(Icons.Cloud, "Chargement de la météo…", city.Equals("auto", StringComparison.OrdinalIgnoreCase) ? "Recherche de ta position…" : city); }
+            else { _wTemp.Text = "—"; _wDesc.Text = "Météo indisponible"; ShowWeatherMessage(Icons.Cloud, "Météo indisponible", "Impossible de joindre Open-Meteo. Vérifie ta connexion ou le nom de la ville."); }
+            return;
+        }
+        _wMessage.Visibility = Visibility.Collapsed;
+        _wContent.Visibility = Visibility.Visible;
+
+        var (icon, text) = WeatherService.Describe(w.Code, w.IsDay);
+        // premier onglet
+        _wIcon.Text = icon;
+        _wTemp.Text = $"{t:0}°";
+        _wDesc.Text = $"{text} · {w.Place}\n{Deg(w.Min)} / {Deg(w.Max)} · {w.Humidity} %";
+
+        // conditions actuelles
+        _wBigIcon.Text = icon;
+        _wBigTemp.Text = $"{Math.Round(t):0}°";
+        _wBigDesc.Text = text;
+        _wFeels.Text = w.Feels is double f ? $"Ressenti {Math.Round(f):0}°" + (w.CloudCover is int cc ? $" · nuages {cc} %" : "") : "";
+        _wMinMax.Text = $"Min. {Deg(w.Min)} · max. {Deg(w.Max)}" + (w.Daily.Count > 0 && w.Daily[0].RainChance > 0 ? $" · pluie {w.Daily[0].RainChance} %" : "");
+        _wPlace.Text = w.Place;
+        _wUpdated.Text = w.UpdatedAt is DateTime up ? $"Mis à jour à {up.ToString("HH:mm", Fr)} · Open-Meteo" : "Open-Meteo";
+
+        // details
+        void SetTile(int i, string value, string sub) { _wTiles[i].Value.Text = value; _wTiles[i].Sub.Text = sub; }
+        if (w.WindKmh is double wind)
+        {
+            string dir = w.WindDirection is double wd ? WeatherText.Direction(wd) : "";
+            SetTile(0, $"{Math.Round(wind):0} km/h {(w.WindDirection is double wd2 ? WeatherText.Direction(wd2, true) : "")}".TrimEnd(),
+                w.GustKmh is double g ? $"Rafales {Math.Round(g):0} km/h" : WeatherText.WindLevel(wind));
+            _wTiles[0].Value.ToolTip = dir.Length > 0 ? $"{WeatherText.WindLevel(wind)} venant du {dir.ToLower(Fr)}".Replace("du est", "de l'est").Replace("du ouest", "de l'ouest") : null;
+            // la fleche indique ou va le vent
+            _windArrow.Angle = (w.WindDirection ?? 0) + 180;
+        }
+        else SetTile(0, "–", "");
+        SetTile(1, $"{w.Humidity} %", w.DewPoint is double dp ? $"Point de rosée {Math.Round(dp):0}°" : "");
+        SetTile(2, w.PressureHpa is double p ? $"{Math.Round(p):0} hPa" : "–", "Au niveau de la mer");
+        double? uvNow = w.Uv;
+        double uvMax = w.Daily.Count > 0 ? w.Daily[0].UvMax : 0;
+        SetTile(3, uvNow is double uv ? $"{Math.Round(uv):0} · {WeatherText.UvLevel(uv)}" : "–", $"Max. du jour : {Math.Round(uvMax):0}");
+        SetTile(4, w.VisibilityKm is double vis ? (vis >= 10 ? $"{vis:0} km" : $"{vis.ToString("0.0", Fr)} km") : "–", w.VisibilityKm is double v2 ? WeatherText.VisibilityLevel(v2) : "");
+        if (w.Sunrise is DateTime rise && w.Sunset is DateTime set)
+        {
+            var now = w.LocalNow;
+            var len = set - rise;
+            string sub = now < rise ? $"Lever dans {Dur(rise - now)}" : now < set ? $"Coucher dans {Dur(set - now)}" : $"Durée du jour {Dur(len)}";
+            SetTile(5, $"{rise.ToString("HH:mm", Fr)} – {set.ToString("HH:mm", Fr)}", sub);
+            _wTiles[5].Icon.Text = now >= rise && now < set ? Icons.Sunny : WeatherText.Twilight;
+        }
+        else SetTile(5, "–", "");
+
+        // heure par heure
+        _hourly.Hours = w.Hourly.Take(25).ToList();
+
+        // 7 jours
+        _daily.Children.Clear();
+        var days = w.Daily.Take(7).ToList();
+        if (days.Count > 0)
+        {
+            double lo = days.Min(d => d.Min), hi = days.Max(d => d.Max);
+            var today = w.LocalNow.Date;
+            foreach (var d in days)
+                _daily.Children.Add(DayRow(d, lo, hi, d.Date == today ? t : null, today));
+        }
+    }
+
+    private static string Dur(TimeSpan t) => t.TotalHours >= 1 ? $"{(int)t.TotalHours} h {t.Minutes:00}" : $"{Math.Max(1, t.Minutes)} min";
+
+    private static FrameworkElement DayRow(DayForecast d, double lo, double hi, double? current, DateTime today)
+    {
+        var g = new Grid { VerticalAlignment = VerticalAlignment.Center };
+        g.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(96) });
+        g.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(58) });
+        g.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(38) });
+        g.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
+        g.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(38) });
+
+        bool isToday = d.Date == today;
+        string name = isToday ? "Aujourd'hui" : d.Date == today.AddDays(1) ? "Demain" : Cap(d.Date.ToString("dddd", Fr));
+        var names = new StackPanel { VerticalAlignment = VerticalAlignment.Center };
+        names.Children.Add(Kit.Text(name, 13.5, isToday ? "Primary" : "OnSurface", FontWeights.Medium));
+        names.Children.Add(Kit.Text(d.Date.ToString("d MMM", Fr), 11, "Outline"));
+        g.Children.Add(names);
+
+        var icons = new StackPanel { Orientation = Orientation.Horizontal, VerticalAlignment = VerticalAlignment.Center };
+        var ic = Kit.Icon(WeatherText.Icon(d.Code), 24, isToday ? "Primary" : "OnSurface");
+        ic.ToolTip = WeatherText.Text(d.Code);
+        icons.Children.Add(ic);
+        if (d.RainChance >= 10)
+        {
+            var r = Kit.Text($"{d.RainChance} %", 11, "Secondary", FontWeights.Medium);
+            r.VerticalAlignment = VerticalAlignment.Center; r.Margin = new Thickness(4, 0, 0, 0); r.TextTrimming = TextTrimming.None;
+            icons.Children.Add(r);
+        }
+        Grid.SetColumn(icons, 1);
+        g.Children.Add(icons);
+
+        var min = Kit.Text($"{Math.Round(d.Min):0}°", 13, "OnSurfaceVariant"); min.HorizontalAlignment = HorizontalAlignment.Right; min.VerticalAlignment = VerticalAlignment.Center;
+        var max = Kit.Text($"{Math.Round(d.Max):0}°", 13, "OnSurface", FontWeights.Medium); max.HorizontalAlignment = HorizontalAlignment.Right; max.VerticalAlignment = VerticalAlignment.Center;
+        var bar = new RangeBar { Low = lo, High = hi, Min = d.Min, Max = d.Max, Current = current, Margin = new Thickness(10, 0, 4, 0), Height = 8 };
+        bar.ToolTip = $"{WeatherText.Text(d.Code)} · min. {Math.Round(d.Min):0}° · max. {Math.Round(d.Max):0}°" + (d.RainMm > 0.05 ? $" · {d.RainMm.ToString("0.#", Fr)} mm" : "");
+        Grid.SetColumn(min, 2); Grid.SetColumn(bar, 3); Grid.SetColumn(max, 4);
+        g.Children.Add(min); g.Children.Add(bar); g.Children.Add(max);
+        return g;
+    }
+
+    // ------------------------------------------------------------------ Tableau de bord
 
     private FrameworkElement Build()
     {
@@ -356,14 +726,18 @@ public sealed class DashboardWindow : PanelWindow
         clock.Children.Add(_date);
         Place(grid, Kit.Card(clock, padding: 10), 1, 0);
 
-        // météo
+        // météo (clic = onglet Meteo)
         var weather = new StackPanel { Orientation = Orientation.Horizontal, VerticalAlignment = VerticalAlignment.Center };
         weather.Children.Add(_wIcon);
         var wt = new StackPanel { Margin = new Thickness(14, 0, 0, 0), VerticalAlignment = VerticalAlignment.Center };
         wt.Children.Add(_wTemp);
         wt.Children.Add(_wDesc);
         weather.Children.Add(wt);
-        Place(grid, Kit.Card(weather), 2, 0);
+        var weatherCard = Kit.Card(weather);
+        weatherCard.Cursor = System.Windows.Input.Cursors.Hand;
+        weatherCard.ToolTip = "Prévisions détaillées";
+        weatherCard.MouseLeftButtonUp += (_, _) => ShowTab(3);
+        Place(grid, weatherCard, 2, 0);
 
         // calendrier
         var calHead = new DockPanel { Margin = new Thickness(0, 0, 0, 6) };
@@ -379,10 +753,19 @@ public sealed class DashboardWindow : PanelWindow
         cal.Children.Add(_cal);
         Place(grid, Kit.Card(cal, padding: 12), 0, 1);
 
-        // musique
-        var coverBox = new Border { Width = 96, Height = 96, CornerRadius = new CornerRadius(16), ClipToBounds = true, Child = _cover };
+        // musique : note de musique tant qu'il n'y a pas de pochette, icone de l'appli en badge
+        _coverNote.HorizontalAlignment = HorizontalAlignment.Center; _coverNote.VerticalAlignment = VerticalAlignment.Center;
+        var coverContent = new Grid();
+        coverContent.Children.Add(_coverNote);
+        coverContent.Children.Add(_cover);
+        var coverBox = new Border { Width = 96, Height = 96, CornerRadius = new CornerRadius(16), ClipToBounds = true, Child = coverContent };
         coverBox.SetResourceReference(Border.BackgroundProperty, "SurfaceHigh");
         coverBox.Clip = new RectangleGeometry(new Rect(0, 0, 96, 96), 16, 16);
+        _coverApp.HorizontalAlignment = HorizontalAlignment.Center; _coverApp.VerticalAlignment = VerticalAlignment.Center;
+        _coverAppBadge.Child = _coverApp;
+        _coverAppBadge.SetResourceReference(Border.BackgroundProperty, "SurfaceContainer");
+        _coverAppBadge.Visibility = Visibility.Collapsed;
+        coverContent.Children.Add(_coverAppBadge);
         var mText = new StackPanel { Margin = new Thickness(14, 4, 0, 0) };
         mText.Children.Add(_mTitle);
         mText.Children.Add(_mArtist);
@@ -391,6 +774,7 @@ public sealed class DashboardWindow : PanelWindow
         top.Children.Add(coverBox);
         top.Children.Add(mText);
         var playBg = new Border { Width = 52, Height = 52, CornerRadius = new CornerRadius(26), Child = _playIcon };
+        _playIcon.HorizontalAlignment = HorizontalAlignment.Center; _playIcon.VerticalAlignment = VerticalAlignment.Center;
         playBg.SetResourceReference(Border.BackgroundProperty, "Primary");
         var controls = new StackPanel { Orientation = Orientation.Horizontal, HorizontalAlignment = HorizontalAlignment.Center, Margin = new Thickness(0, 12, 0, 0) };
         controls.Children.Add(Kit.Ghost(Kit.Icon(Icons.Prev, 28), () => _host.Media.Previous(), "Précédent"));
@@ -407,7 +791,7 @@ public sealed class DashboardWindow : PanelWindow
         media.Children.Add(_viz);
         Place(grid, Kit.Card(media), 1, 1);
 
-        // performances
+        // performances (clic = onglet Performances)
         var perf = new StackPanel();
         void Row(string glyph, string name, ProgressBar bar, TextBlock txt, string brush)
         {
@@ -429,7 +813,11 @@ public sealed class DashboardWindow : PanelWindow
         _netText.Margin = new Thickness(8, 0, 0, 0);
         net.Children.Add(_netText);
         perf.Children.Add(net);
-        Place(grid, Kit.Card(perf), 2, 1);
+        var perfCard = Kit.Card(perf);
+        perfCard.Cursor = System.Windows.Input.Cursors.Hand;
+        perfCard.ToolTip = "Graphiques détaillés";
+        perfCard.MouseLeftButtonUp += (_, _) => ShowTab(2);
+        Place(grid, perfCard, 2, 1);
         return grid;
     }
 
@@ -443,12 +831,16 @@ public sealed class DashboardWindow : PanelWindow
     {
         _calOffset = 0;
         UpdateCalendar();
+        // la carte graphique n'est mesuree que tableau de bord ouvert : on repart d'un graphe vide
+        _cGpu.Clear();
+        _perf.Detailed = true;
         Tick();
+        if (_perf.Last is { } s) ShowSample(s);
         _ = UpdateWeatherAsync();
     }
 
     protected override void OnOpened() { _timer.Start(); UpdateMedia(); }
-    protected override void OnClosing() { _timer.Stop(); _viz.Stop(); _radial.Stop(); _spin.BeginAnimation(RotateTransform.AngleProperty, null); }
+    protected override void OnClosing() { _timer.Stop(); _perf.Detailed = false; _viz.Stop(); _radial.Stop(); _spin.BeginAnimation(RotateTransform.AngleProperty, null); }
 
     /// <summary>profile.png a cote de la configuration, sinon la photo du compte Windows.</summary>
     private static ImageSource? ProfilePicture()
@@ -486,12 +878,6 @@ public sealed class DashboardWindow : PanelWindow
         var up = SystemStats.Uptime;
         _uptime.Text = up.TotalHours >= 24 ? $"Allumé depuis {(int)up.TotalDays} j {up.Hours} h" : $"Allumé depuis {(int)up.TotalHours} h {up.Minutes:00}";
 
-        _stats.Refresh();
-        _cpu.Value = _stats.Cpu; _cpuText.Text = $"{_stats.Cpu:P0}";
-        _ram.Value = _stats.Memory; _ramText.Text = $"{_stats.MemoryUsedGb:0.0} / {_stats.MemoryTotalGb:0} Go";
-        _disk.Value = _stats.Disk; _diskText.Text = $"{_stats.DiskFreeGb:0} Go libres";
-        _netText.Text = $"↓ {Speed(_stats.DownKbps)}    ↑ {Speed(_stats.UpKbps)}";
-
         var m = _host.Media;
         double frac = m.Length.TotalSeconds > 0 ? Math.Clamp(m.Position.TotalSeconds / m.Length.TotalSeconds, 0, 1) : 0;
         _mProgress.Value = frac;
@@ -502,14 +888,14 @@ public sealed class DashboardWindow : PanelWindow
             _bPos.Text = Fmt(m.Position);
         }
         _bLen.Text = Fmt(m.Length);
-
-        _gCpu.Value = _stats.Cpu; _gCpuT.Text = $"{_stats.Cpu * 100:0}%"; _gCpuSub.Text = $"{Environment.ProcessorCount} cœurs logiques";
-        _gRam.Value = _stats.Memory; _gRamT.Text = $"{_stats.Memory * 100:0}%"; _gRamSub.Text = $"{_stats.MemoryUsedGb:0.0} / {_stats.MemoryTotalGb:0} Go";
-        _gDisk.Value = _stats.Disk; _gDiskT.Text = $"{_stats.Disk * 100:0}%"; _gDiskSub.Text = $"{_stats.DiskFreeGb:0} Go libres";
-        _pDown.Text = Speed(_stats.DownKbps); _pUp.Text = Speed(_stats.UpKbps);
     }
 
-    private static string Speed(double kbps) => kbps >= 1024 ? $"{kbps / 1024:0.0} Mo/s" : $"{kbps:0} Ko/s";
+    private static string Speed(double kbps) => kbps switch
+    {
+        >= 1024 * 1024 => $"{(kbps / 1048576).ToString("0.0", Fr)} Go/s",
+        >= 1024 => $"{(kbps / 1024).ToString(kbps >= 10240 ? "0" : "0.0", Fr)} Mo/s",
+        _ => $"{kbps:0} Ko/s",
+    };
 
     private void UpdateMedia()
     {
@@ -517,19 +903,29 @@ public sealed class DashboardWindow : PanelWindow
         _mTitle.Text = m.HasMedia ? m.Title : "Rien en lecture";
         _mArtist.Text = m.HasMedia ? m.Artist : "Lance de la musique (Spotify, YouTube...)";
         _cover.Source = m.Cover;
+        _bigCover.Source = m.Cover;
+        bool hasCover = m.Cover != null;
+        _coverNote.Visibility = _bigNote.Visibility = hasCover ? Visibility.Collapsed : Visibility.Visible;
+        _coverNote.Text = _bigNote.Text = m.HasMedia ? Icons.Music : GlyphAlbum;
+        _coverNote.SetResourceReference(TextBlock.ForegroundProperty, m.HasMedia ? "Primary" : "OnSurfaceVariant");
+        _bigNote.SetResourceReference(TextBlock.ForegroundProperty, m.HasMedia ? "Primary" : "OnSurfaceVariant");
+        var appIcon = m.HasMedia ? m.SourceIcon : null;
+        _coverApp.Source = _bigApp.Source = appIcon;
+        _coverAppBadge.Visibility = _bigAppBadge.Visibility = appIcon != null ? Visibility.Visible : Visibility.Collapsed;
+        _bigAppBadge.ToolTip = _coverAppBadge.ToolTip = m.SourceName.Length > 0 ? m.SourceName : null;
+
         _playIcon.Text = m.Playing ? Icons.Pause : Icons.Play;
         _bPlay.Text = m.Playing ? Icons.Pause : Icons.Play;
-        _bigCover.Source = m.Cover;
         _bTitle.Text = m.HasMedia ? m.Title : "Rien en lecture";
         _bArtist.Text = m.HasMedia ? m.Artist : "Lance quelque chose pour le voir ici !";
         _bAlbum.Text = m.HasMedia ? m.Album : "";
-        _bSource.Text = m.HasMedia ? (m.Source.Contains("spotify", StringComparison.OrdinalIgnoreCase) ? "SPOTIFY" : m.Source.Split('!', '.', '_').FirstOrDefault(x => x.Length > 2)?.ToUpperInvariant() ?? "") : "";
+        _bSource.Text = m.HasMedia ? m.SourceName.ToUpper(Fr) : "";
         // la pochette tourne doucement pendant la lecture, comme un disque
         if (IsOpen && _tab == 1 && m.Playing)
         {
             _radial.Start();
             if (_spin.HasAnimatedProperties == false)
-                _spin.BeginAnimation(RotateTransform.AngleProperty, new System.Windows.Media.Animation.DoubleAnimation(_spin.Angle, _spin.Angle + 360, TimeSpan.FromSeconds(24)) { RepeatBehavior = System.Windows.Media.Animation.RepeatBehavior.Forever });
+                _spin.BeginAnimation(RotateTransform.AngleProperty, new DoubleAnimation(_spin.Angle, _spin.Angle + 360, TimeSpan.FromSeconds(24)) { RepeatBehavior = RepeatBehavior.Forever });
         }
         else
         {
@@ -542,31 +938,15 @@ public sealed class DashboardWindow : PanelWindow
         _viz.Visibility = App.Config.Dashboard.ShowVisualizer ? Visibility.Visible : Visibility.Collapsed;
     }
 
-    private async Task UpdateWeatherAsync()
+    private async Task UpdateWeatherAsync(bool force = false)
     {
         string city = App.Config.Dashboard.WeatherLocation;
-        if (string.IsNullOrWhiteSpace(city))
-        {
-            _wIcon.Text = Icons.Sunny;
-            _wTemp.Text = "Météo";
-            _wDesc.Text = "Ajoute ta ville dans\nles paramètres (Météo)";
-            return;
-        }
-        var w = _host.Weather;
-        if (w.Temperature == null) { _wTemp.Text = "…"; _wDesc.Text = city; }
-        if (await w.RefreshAsync(city) && w.Temperature is double t)
-        {
-            var (icon, text) = WeatherService.Describe(w.Code);
-            _wIcon.Text = icon;
-            _wTemp.Text = $"{t:0}°";
-            _wDesc.Text = $"{text} · {w.Place}\n{w.Min:0}° / {w.Max:0}° · {w.Humidity} %";
-            _wBigIcon.Text = icon; _wBigTemp.Text = $"{t:0}°"; _wBigDesc.Text = text; _wPlace.Text = w.Place;
-            _wDetails.Children.Clear();
-            _wDetails.Children.Add(WeatherChip(Icons.South, "Minimum", $"{w.Min:0}°"));
-            _wDetails.Children.Add(WeatherChip(Icons.North, "Maximum", $"{w.Max:0}°"));
-            _wDetails.Children.Add(WeatherChip(Icons.Water, "Humidité", $"{w.Humidity} %"));
-        }
-        else { _wTemp.Text = "—"; _wDesc.Text = "Météo indisponible"; }
+        if (string.IsNullOrWhiteSpace(city)) { UpdateWeatherUi(); return; }
+        _weatherBusy = true;
+        if (_host.Weather.Temperature == null) UpdateWeatherUi();
+        try { await _host.Weather.RefreshAsync(city, force); }
+        finally { _weatherBusy = false; }
+        UpdateWeatherUi();
     }
 
     private void UpdateCalendar()

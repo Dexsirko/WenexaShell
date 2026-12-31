@@ -29,6 +29,7 @@ Chaque raccourci se change en un clic dans **Paramètres → Raccourcis** (`Win 
 | Raccourci | Commande | Action |
 |---|---|---|
 | `Win + F` | `window.fullscreen` | Plein écran |
+| `Win + Alt + F` | `window.maximize` | Agrandir dans le bureau (la barre et le cadre restent) |
 | `Win + ← → ↑ ↓` | `window.focus <dir>` | Aller à la fenêtre voisine |
 | `Win + Maj + ← → ↑ ↓` | `window.move <dir>` | Échanger avec la voisine |
 | `Win + J` | `layout.toggle` | Basculer dwindle / master |

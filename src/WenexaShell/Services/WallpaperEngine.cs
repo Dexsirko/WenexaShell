@@ -7,7 +7,18 @@ using WenexaShell.Core;
 
 namespace WenexaShell.Services;
 
-public sealed record WeWallpaper(string Title, string Preview, string Project);
+/// <summary>
+/// Fond Wallpaper Engine installe. Project = chemin du project.json (a passer a Apply ou a "wallpaper.engine").
+/// Preview = image d'apercu (jpg/png/gif), vide s'il n'y en a pas. Kind = scene, video, web ou application.
+/// Source = workshop, default (fonds fournis) ou local (myprojects).
+/// </summary>
+public sealed record WeWallpaper(string Title, string Preview, string Project, string Kind = "scene", string Source = "workshop")
+{
+    public string Dir => Path.GetDirectoryName(Project) ?? "";
+
+    /// <summary>Type en francais : Scène, Vidéo, Web, Application.</summary>
+    public string KindLabel => Kind switch { "video" => "Vidéo", "web" => "Web", "application" => "Application", _ => "Scène" };
+}
 
 /// <summary>
 /// Compatibilite avec Wallpaper Engine (Steam) : fond actuel (pour les couleurs du theme),
@@ -87,27 +98,34 @@ public static class WallpaperEngine
         catch { return false; }
     }
 
-    /// <summary>Image d'apercu du fond actuel (premier ecran), pour en tirer les couleurs.</summary>
-    public static string? CurrentPreview()
+    private static readonly JsonDocumentOptions JsonOpts = new() { AllowTrailingCommas = true, CommentHandling = JsonCommentHandling.Skip };
+
+    /// <summary>Dossier du projet du fond actuel (premier ecran), ou null.</summary>
+    public static string? CurrentProjectDir()
     {
         try
         {
             if (ConfigFile is not { } f || !File.Exists(f)) return null;
-            using var doc = JsonDocument.Parse(File.ReadAllText(f), new JsonDocumentOptions { AllowTrailingCommas = true, CommentHandling = JsonCommentHandling.Skip });
+            using var doc = JsonDocument.Parse(File.ReadAllText(f), JsonOpts);
             // config.json : { "<utilisateur>": { "general": { "wallpaperconfig": { "selectedwallpapers": { "Monitor0": { "file": ... } } } } } }
+            // "file" pointe vers le fichier du fond (scene.pkg, video.mp4, index.html, project.json...) dans le dossier du projet.
             foreach (var user in doc.RootElement.EnumerateObject())
             {
                 if (user.Value.ValueKind != JsonValueKind.Object) continue;
                 if (!user.Value.TryGetProperty("general", out var g) || !g.TryGetProperty("wallpaperconfig", out var wc)) continue;
                 if (!wc.TryGetProperty("selectedwallpapers", out var sel) || sel.ValueKind != JsonValueKind.Object) continue;
                 foreach (var mon in sel.EnumerateObject())
-                    if (mon.Value.TryGetProperty("file", out var file) && file.GetString() is { Length: > 0 } path)
-                        return PreviewOf(Path.GetDirectoryName(path.Replace('/', '\\'))!);
+                    if (mon.Value.ValueKind == JsonValueKind.Object && mon.Value.TryGetProperty("file", out var file)
+                        && file.ValueKind == JsonValueKind.String && file.GetString() is { Length: > 0 } path)
+                        return Path.GetDirectoryName(path.Replace('/', '\\'));
             }
         }
         catch (Exception ex) { Log.Error("Wallpaper Engine : fond actuel", ex); }
         return null;
     }
+
+    /// <summary>Image d'apercu du fond actuel (premier ecran), pour en tirer les couleurs.</summary>
+    public static string? CurrentPreview() => CurrentProjectDir() is { } d && Directory.Exists(d) ? PreviewOf(d) : null;
 
     private static string? PreviewOf(string projectDir)
     {
@@ -116,8 +134,8 @@ public static class WallpaperEngine
             var pj = Path.Combine(projectDir, "project.json");
             if (File.Exists(pj))
             {
-                using var d = JsonDocument.Parse(File.ReadAllText(pj));
-                if (d.RootElement.TryGetProperty("preview", out var pv) && pv.GetString() is { Length: > 0 } name)
+                using var d = JsonDocument.Parse(File.ReadAllText(pj), JsonOpts);
+                if (d.RootElement.TryGetProperty("preview", out var pv) && pv.ValueKind == JsonValueKind.String && pv.GetString() is { Length: > 0 } name)
                 {
                     var p = Path.Combine(projectDir, name);
                     if (File.Exists(p)) return p;
@@ -128,45 +146,118 @@ public static class WallpaperEngine
         catch { return null; }
     }
 
-    /// <summary>Fonds installes (Workshop et projets locaux).</summary>
-    public static List<WeWallpaper> List()
+    private static string Str(JsonElement root, string name) =>
+        root.TryGetProperty(name, out var v) && v.ValueKind == JsonValueKind.String ? v.GetString() ?? "" : "";
+
+    /// <summary>Type du fond : scene, video, web ou application (deduit du fichier quand project.json ne le dit pas).</summary>
+    private static string KindOf(string type, string file)
+    {
+        type = type.Trim().ToLowerInvariant();
+        if (type is "scene" or "video" or "web" or "application") return type;
+        return Path.GetExtension(file).ToLowerInvariant() switch
+        {
+            ".mp4" or ".webm" or ".avi" or ".mkv" or ".mov" or ".wmv" or ".m4v" => "video",
+            ".html" or ".htm" => "web",
+            ".exe" => "application",
+            _ => "scene",
+        };
+    }
+
+    private static readonly object CacheLock = new();
+    private static List<WeWallpaper>? _cache;
+    private static DateTime _cacheTime;
+
+    /// <summary>
+    /// Fonds installes : Workshop (toutes les bibliotheques Steam) et projets locaux (defaultprojects, myprojects).
+    /// Les elements du Workshop qui ne sont pas des fonds (category "Asset" : effets, horloges a importer) sont ignores.
+    /// Resultat garde 20 s en memoire (refresh pour forcer la relecture). Sans danger hors du fil d'interface.
+    /// </summary>
+    public static IReadOnlyList<WeWallpaper> Projects(bool refresh = false)
+    {
+        lock (CacheLock)
+        {
+            if (!refresh && _cache != null && DateTime.UtcNow - _cacheTime < TimeSpan.FromSeconds(20)) return _cache;
+            _cache = Scan();
+            _cacheTime = DateTime.UtcNow;
+            return _cache;
+        }
+    }
+
+    /// <summary>Ancien nom, garde pour compatibilite.</summary>
+    public static List<WeWallpaper> List() => Projects().ToList();
+
+    private static List<WeWallpaper> Scan()
     {
         var list = new List<WeWallpaper>();
         if (InstallDir is not { } dir) return list;
-        var roots = new List<string> { Path.Combine(dir, "projects", "myprojects"), Path.Combine(dir, "projects", "defaultprojects") };
-        var steamapps = Path.GetFullPath(Path.Combine(dir, "..", ".."));
-        roots.Add(Path.Combine(steamapps, "workshop", "content", "431960"));
-        foreach (var lib in SteamLibraries()) roots.Add(Path.Combine(lib, "steamapps", "workshop", "content", "431960"));
-        foreach (var root in roots.Distinct(StringComparer.OrdinalIgnoreCase).Where(Directory.Exists))
+        var roots = new List<(string Path, string Source)>
         {
-            foreach (var proj in Directory.EnumerateDirectories(root))
+            (Path.Combine(dir, "projects", "myprojects"), "local"),
+            (Path.Combine(dir, "projects", "defaultprojects"), "default"),
+        };
+        var steamapps = Path.GetFullPath(Path.Combine(dir, "..", ".."));
+        roots.Add((Path.Combine(steamapps, "workshop", "content", "431960"), "workshop"));
+        foreach (var lib in SteamLibraries()) roots.Add((Path.Combine(lib, "steamapps", "workshop", "content", "431960"), "workshop"));
+        foreach (var (root, source) in roots.DistinctBy(r => Path.GetFullPath(r.Path).TrimEnd('\\'), StringComparer.OrdinalIgnoreCase).Where(r => Directory.Exists(r.Path)))
+        {
+            IEnumerable<string> projects;
+            try { projects = Directory.EnumerateDirectories(root).ToList(); } catch { continue; }
+            foreach (var proj in projects)
             {
                 try
                 {
                     var pj = Path.Combine(proj, "project.json");
                     if (!File.Exists(pj)) continue;
-                    using var d = JsonDocument.Parse(File.ReadAllText(pj));
-                    string title = d.RootElement.TryGetProperty("title", out var t) ? t.GetString() ?? Path.GetFileName(proj) : Path.GetFileName(proj);
-                    var preview = PreviewOf(proj);
-                    if (preview != null) list.Add(new WeWallpaper(title, preview, pj));
+                    using var d = JsonDocument.Parse(File.ReadAllText(pj), JsonOpts);
+                    var r = d.RootElement;
+                    if (r.ValueKind != JsonValueKind.Object) continue;
+                    if (Str(r, "category").Equals("asset", StringComparison.OrdinalIgnoreCase)) continue; // pas un fond
+                    string title = Str(r, "title").Trim();
+                    if (title.Length == 0) title = Path.GetFileName(proj);
+                    string kind = KindOf(Str(r, "type"), Str(r, "file"));
+                    list.Add(new WeWallpaper(title, PreviewOf(proj) ?? "", pj, kind, source));
                 }
-                catch { }
+                catch (Exception ex) { Log.Error("Wallpaper Engine : " + proj, ex); }
             }
         }
-        return list.DistinctBy(w => w.Project).OrderBy(w => w.Title, StringComparer.CurrentCultureIgnoreCase).ToList();
+        return list.DistinctBy(w => w.Project, StringComparer.OrdinalIgnoreCase)
+            .OrderBy(w => w.Title, StringComparer.CurrentCultureIgnoreCase).ToList();
     }
 
-    /// <summary>Applique un fond Wallpaper Engine (le programme doit etre installe).</summary>
+    /// <summary>
+    /// Applique un fond Wallpaper Engine : projectFile = project.json (ou son dossier).
+    /// Wallpaper Engine est lance s'il ne l'est pas ; il reecrit ensuite config.json, ce qui fait suivre les couleurs (ConfigChanged).
+    /// </summary>
     public static bool Apply(string projectFile)
     {
         if (InstallDir is not { } dir) return false;
+        if (Directory.Exists(projectFile)) projectFile = Path.Combine(projectFile, "project.json");
+        if (!File.Exists(projectFile)) return false;
         var exe = Path.Combine(dir, Environment.Is64BitOperatingSystem ? "wallpaper64.exe" : "wallpaper32.exe");
+        if (!File.Exists(exe)) exe = Path.Combine(dir, "wallpaper32.exe");
         if (!File.Exists(exe)) return false;
         try
         {
-            Process.Start(new ProcessStartInfo(exe, $"-control openWallpaper -file \"{projectFile}\"") { UseShellExecute = false, CreateNoWindow = true });
+            var psi = new ProcessStartInfo(exe) { UseShellExecute = false, CreateNoWindow = true, WorkingDirectory = dir };
+            foreach (var a in new[] { "-control", "openWallpaper", "-file", projectFile }) psi.ArgumentList.Add(a);
+            Process.Start(psi)?.Dispose();
             return true;
         }
         catch (Exception ex) { Log.Error("Wallpaper Engine", ex); return false; }
+    }
+
+    /// <summary>Ferme le fond anime (une image classique est choisie) : sinon Wallpaper Engine reste par-dessus le bureau.</summary>
+    public static void CloseWallpaper()
+    {
+        if (!Running || InstallDir is not { } dir) return;
+        var exe = Path.Combine(dir, Environment.Is64BitOperatingSystem ? "wallpaper64.exe" : "wallpaper32.exe");
+        if (!File.Exists(exe)) return;
+        try
+        {
+            var psi = new ProcessStartInfo(exe) { UseShellExecute = false, CreateNoWindow = true, WorkingDirectory = dir };
+            psi.ArgumentList.Add("-control"); psi.ArgumentList.Add("closeWallpaper");
+            Process.Start(psi)?.Dispose();
+        }
+        catch (Exception ex) { Log.Error("Wallpaper Engine (fermeture)", ex); }
     }
 }

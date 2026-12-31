@@ -417,6 +417,7 @@ public sealed class ShellHost : IDisposable
                 case "window.close": if (Wm != null) Wm.CloseFocused(); else CloseForeground(); break;
                 case "window.float": Wm?.ToggleFloat(); break;
                 case "window.fullscreen": Wm?.ToggleFullscreen(); break;
+                case "window.maximize": Wm?.ToggleMaximize(); break;
                 case "window.focus": Wm?.FocusDirection(arg); break;
                 case "window.move": Wm?.MoveDirection(arg); break;
                 case "window.toworkspace": Wm?.MoveFocusedTo(n, follow: true); break;
@@ -662,6 +663,24 @@ public sealed class ShellHost : IDisposable
             string colors = $"-Primary {Hex(p.Primary)} -Secondary {Hex(p.Secondary)} -Tertiary {Hex(p.Tertiary)} -Surface {Hex(p.Surface)} -OnSurface {Hex(p.OnSurface)} -ErrorColor {Hex(p.Error)}";
             string mode = arg.Equals("uninstall", StringComparison.OrdinalIgnoreCase) ? "-Uninstall" : "";
             Process.Start(new ProcessStartInfo("powershell.exe", $"-NoProfile -ExecutionPolicy Bypass -NoExit -File \"{path}\" {mode} {colors}") { UseShellExecute = true });
+            if (mode.Length == 0)
+            {
+                // quand le script a ecrit sa config fastfetch, on y met le logo et les couleurs du theme
+                var started = DateTime.Now;
+                _ = Task.Run(async () =>
+                {
+                    for (int i = 0; i < 120; i++)
+                    {
+                        await Task.Delay(2000);
+                        if (File.Exists(TerminalFetch.ConfigFile) && File.GetLastWriteTime(TerminalFetch.ConfigFile) > started)
+                        {
+                            await Task.Delay(1500);
+                            _ = Application.Current.Dispatcher.BeginInvoke(() => ThemeSync.Run(force: true));
+                            return;
+                        }
+                    }
+                });
+            }
         }
         catch (Exception ex) { Log.Error("Terminal Wenexa", ex); }
     }
@@ -681,6 +700,7 @@ public sealed class ShellHost : IDisposable
 
     private async void SetWallpaper(string path)
     {
+        WallpaperEngine.CloseWallpaper();
         if (!await Wallpaper.SetAnimatedAsync(path)) { Notify("Fond d'écran", "Impossible d'appliquer " + path); return; }
         if (App.Config.Appearance.Scheme.Equals("dynamic", StringComparison.OrdinalIgnoreCase))
             _ = Application.Current.Dispatcher.BeginInvoke(() => Theme.Apply(App.Config), DispatcherPriority.Background);

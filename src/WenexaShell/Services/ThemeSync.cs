@@ -18,7 +18,6 @@ public static partial class ThemeSync
 {
     private static readonly DispatcherTimer Debounce = new() { Interval = TimeSpan.FromSeconds(1.5) };
     private static string _lastKey = "";
-    private static bool _spicetifyApplied;
     private static string BackupFile => Path.Combine(Paths.DataDir, "backup", "accent.json");
 
     /// <summary>Message a montrer a l'utilisateur (titre, texte).</summary>
@@ -48,7 +47,7 @@ public static partial class ThemeSync
         var p = Theme.Current;
         var ig = App.Config.Integrations;
         bool dark = Theme.Dark;
-        string key = $"{Hex(p.Primary)}{Hex(p.Surface)}{dark}{ig.WindowsAccent}{ig.Terminal}{ig.Spotify}{ig.Discord}{ig.VsCode}{ig.JetBrains}{ig.Explorer}";
+        string key = $"{Hex(p.Primary)}{Hex(p.Surface)}{dark}{ig.WindowsAccent}{ig.Terminal}{ig.TerminalLogo}{ig.Spotify}{ig.Discord}{ig.VsCode}{ig.JetBrains}{ig.Explorer}";
         if (!force && key == _lastKey) return;
         _lastKey = key;
         Task.Run(() =>
@@ -56,6 +55,8 @@ public static partial class ThemeSync
             void Step(string name, Action a) { try { a(); } catch (Exception ex) { Log.Error("Theme " + name, ex); } }
             if (ig.WindowsAccent) Step("Windows", () => ApplyWindows(p, dark)); else Step("Windows (retour)", RestoreWindows);
             if (ig.Terminal) Step("Terminal", () => ApplyTerminal(p));
+            if (ExplorerSkin.Installed) Step("Explorateur", () => ExplorerSkin.WriteConfig(p, dark));
+            if (ig.Terminal) Step("fastfetch", () => System.Windows.Application.Current.Dispatcher.Invoke(() => TerminalFetch.Apply(p, ig.TerminalLogo)));
             // sans outil externe : WenexaShell ajoute lui-meme sa feuille de style a Spotify et a Discord
             if (ig.Spotify) Step("Spotify", () => Say("Spotify", AppSkins.ApplySpotify(p)));
             if (ig.Discord) Step("Discord", () => { ApplyDiscord(p); Say("Discord", AppSkins.ApplyDiscord(p)); });
@@ -236,56 +237,6 @@ public static partial class ThemeSync
     }
 
     // ------------------------------------------------------------------ Spotify (Spicetify)
-
-    public static string? SpicetifyExe()
-    {
-        var local = Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData);
-        var dirs = (Environment.GetEnvironmentVariable("PATH") ?? "").Split(';', StringSplitOptions.RemoveEmptyEntries).ToList();
-        dirs.Add(Path.Combine(local, @"Microsoft\WinGet\Links"));
-        dirs.Add(Path.Combine(local, "spicetify"));
-        foreach (var d in dirs)
-        {
-            try { var f = Path.Combine(d.Trim(), "spicetify.exe"); if (File.Exists(f)) return f; } catch { }
-        }
-        try
-        {
-            var pk = Path.Combine(local, @"Microsoft\WinGet\Packages");
-            if (Directory.Exists(pk))
-                foreach (var d in Directory.EnumerateDirectories(pk, "Spicetify.Spicetify*"))
-                    if (File.Exists(Path.Combine(d, "spicetify.exe"))) return Path.Combine(d, "spicetify.exe");
-        }
-        catch { }
-        return null;
-    }
-
-    private static void ApplySpotify(Palette p)
-    {
-        var exe = SpicetifyExe();
-        if (exe == null) { Log.Info("Spicetify introuvable : theme Spotify ignore"); return; }
-        var dir = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.ApplicationData), "spicetify", "Themes", "Wenexa");
-        Directory.CreateDirectory(dir);
-        var ini = new StringBuilder("[Wenexa]\n");
-        void C(string k, Color c) => ini.Append($"{k,-20} = {Hex(c)}\n");
-        C("text", p.OnSurface); C("subtext", p.OnSurfaceVariant); C("main", p.Surface); C("main-elevated", p.SurfaceContainer);
-        C("sidebar", p.Surface); C("player", p.SurfaceContainer); C("card", p.SurfaceHigh); C("shadow", Colors.Black);
-        C("selected-row", p.OnSurfaceVariant); C("button", p.Primary); C("button-active", p.Primary); C("button-disabled", p.Outline);
-        C("tab-active", p.SurfaceHigh); C("notification", p.Primary); C("notification-error", p.Error); C("misc", p.Outline);
-        C("highlight", p.SurfaceHigh); C("highlight-elevated", p.SurfaceHighest);
-        File.WriteAllText(Path.Combine(dir, "color.ini"), ini.ToString());
-        var css = Path.Combine(dir, "user.css");
-        if (!File.Exists(css))
-            File.WriteAllText(css, "/* Theme Wenexa (genere par WenexaShell) */\n.main-nowPlayingBar-container, .Root__nav-bar, .Root__main-view { border-radius: 14px; }\n");
-
-        var cfg = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.ApplicationData), "spicetify", "config-xpui.ini");
-        bool isCurrent = _spicetifyApplied || File.Exists(cfg) && System.Text.RegularExpressions.Regex.IsMatch(File.ReadAllText(cfg), @"current_theme\s*=\s*Wenexa\b");
-        if (!isCurrent)
-        {
-            RunHidden(exe, "config current_theme Wenexa color_scheme Wenexa inject_css 1 replace_colors 1");
-            RunHidden(exe, "apply");
-            _spicetifyApplied = true;
-        }
-        else RunHidden(exe, "refresh");
-    }
 
     private static void RunHidden(string exe, string args)
     {

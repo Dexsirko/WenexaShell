@@ -428,53 +428,53 @@ public sealed class SettingsWindow : Window
         return wrap;
     }
 
-    private static readonly Dictionary<string, ImageSource> Thumbs = new(StringComparer.OrdinalIgnoreCase);
 
     /// <summary>Vignettes des fonds d'ecran (chargees en arriere-plan).</summary>
     private UIElement WallpaperGrid(ShellConfig c)
     {
+        // images du dossier + fonds Wallpaper Engine (memes vignettes en cache que le carrousel du lanceur)
         var wrap = new WrapPanel();
-        List<string> files;
-        try { files = Wallpaper.List(c.WallpapersDir).Take(60).ToList(); } catch { files = new(); }
-        string? current = Wallpaper.CurrentPath();
-        foreach (var f in files)
+        List<WallChoice> walls;
+        try { walls = WallChoice.All(c.WallpapersDir).Take(90).ToList(); } catch { walls = new(); }
+        string? current = WallChoice.CurrentKey();
+        foreach (var w in walls)
         {
-            bool on = string.Equals(f, current, StringComparison.OrdinalIgnoreCase);
+            bool on = string.Equals(w.Key, current, StringComparison.OrdinalIgnoreCase);
             var img = new Image { Stretch = Stretch.UniformToFill };
-            var box = new Border { Child = img, Width = 170, Height = 96, CornerRadius = new CornerRadius(12), ClipToBounds = true };
+            var inner = new Grid();
+            inner.Children.Add(img);
+            if (w.Engine)
+            {
+                var badge = new Border { CornerRadius = new CornerRadius(6), Padding = new Thickness(6, 1, 6, 2), Margin = new Thickness(6),
+                    HorizontalAlignment = HorizontalAlignment.Left, VerticalAlignment = VerticalAlignment.Top, Child = Kit.Text("WE · " + w.KindLabel, 10, "OnPrimary", FontWeights.SemiBold) };
+                badge.SetResourceReference(Border.BackgroundProperty, "Primary");
+                inner.Children.Add(badge);
+            }
+            var box = new Border { Child = inner, Width = 170, Height = 96, CornerRadius = new CornerRadius(12), ClipToBounds = true };
             box.SetResourceReference(Border.BackgroundProperty, "SurfaceHigh");
-            var frame = new Border { Child = box, Margin = new Thickness(0, 0, 8, 8), Padding = new Thickness(3), CornerRadius = new CornerRadius(15), BorderThickness = new Thickness(2), Cursor = Cursors.Hand, ToolTip = Path.GetFileName(f) };
+            var frame = new Border { Child = box, Margin = new Thickness(0, 0, 8, 8), Padding = new Thickness(3), CornerRadius = new CornerRadius(15), BorderThickness = new Thickness(2), Cursor = Cursors.Hand,
+                ToolTip = w.Title + (w.Engine ? " · Wallpaper Engine" : "") };
             if (on) frame.SetResourceReference(Border.BorderBrushProperty, "Primary"); else frame.BorderBrush = Brushes.Transparent;
             frame.MouseEnter += (_, _) => { if (!on) frame.SetResourceReference(Border.BorderBrushProperty, "Outline"); };
             frame.MouseLeave += (_, _) => { if (!on) frame.BorderBrush = Brushes.Transparent; };
-            string path = f;
+            var choice = w;
             frame.MouseLeftButtonDown += (_, e) =>
             {
                 e.Handled = true;
-                _host.Command("wallpaper.set " + path);
+                _host.Command(choice.Command);
                 foreach (var other in wrap.Children.OfType<Border>()) other.BorderBrush = Brushes.Transparent;
                 frame.SetResourceReference(Border.BorderBrushProperty, "Primary");
             };
             wrap.Children.Add(frame);
-            if (Thumbs.TryGetValue(f, out var cached)) { img.Source = cached; continue; }
-            Task.Run(() =>
-            {
-                try
+            if (w.Preview is { } p)
+                WallThumbs.Load(p, src =>
                 {
-                    var bi = new System.Windows.Media.Imaging.BitmapImage();
-                    using var fs = File.OpenRead(path);
-                    bi.BeginInit();
-                    bi.CacheOption = System.Windows.Media.Imaging.BitmapCacheOption.OnLoad;
-                    bi.DecodePixelWidth = 340;
-                    bi.StreamSource = fs;
-                    bi.EndInit();
-                    bi.Freeze();
-                    Dispatcher.BeginInvoke(() => { Thumbs[path] = bi; img.Source = bi; img.BeginAnimation(OpacityProperty, new System.Windows.Media.Animation.DoubleAnimation(0, 1, Kit.Ms(200))); });
-                }
-                catch { }
-            });
+                    if (src == null) return;
+                    img.Source = src;
+                    img.BeginAnimation(OpacityProperty, new System.Windows.Media.Animation.DoubleAnimation(0, 1, Kit.Ms(200)));
+                });
         }
-        if (files.Count == 0) Note("Aucune image dans le dossier des fonds d'écran pour l'instant.");
+        if (walls.Count == 0) Note("Aucune image dans le dossier des fonds d'écran ni fond Wallpaper Engine pour l'instant.");
         return wrap;
     }
 
@@ -760,6 +760,7 @@ public sealed class SettingsWindow : Window
             "settings.open" => ("Shell", "Paramètres"),
             "controlcenter.toggle" => ("Shell", "Réglages rapides (panneau de droite)"),
             "notifications.toggle" => ("Shell", "Centre de notifications"),
+            "window.maximize" => ("Fenêtres", "Agrandir dans le bureau (la barre reste)"),
             "taskbar.peek" => ("Shell", "Montrer la barre des tâches Windows"),
             "awake.toggle" => ("Shell", "Rester éveillé"),
             "wallpaper.random" => ("Shell", "Fond d'écran aléatoire"),
@@ -790,7 +791,7 @@ public sealed class SettingsWindow : Window
             Row(app.Name, null, actions);
             if (_page.Children[^1] is Border { Child: DockPanel d } && d.Children[^1] is StackPanel texts)
             {
-                var img = new Image { Source = ShellIcons.ForApp(app.AppId, 32), Width = 28, Height = 28, Margin = new Thickness(0, 0, 12, 0) };
+                var img = new Image { Source = IconPacks.Find(app.Name, null, app.AppId, AppIndex.ExePath(app.AppId), 32) ?? ShellIcons.ForApp(app.AppId, 32), Width = 28, Height = 28, Margin = new Thickness(0, 0, 12, 0) };
                 d.Children.Remove(texts);
                 var line = new StackPanel { Orientation = Orientation.Horizontal };
                 line.Children.Add(img);
@@ -810,7 +811,7 @@ public sealed class SettingsWindow : Window
             foreach (var app in _host.Apps.Search(q, []).Where(a => !favs.Contains(a.AppId, StringComparer.OrdinalIgnoreCase)).Take(6))
             {
                 var row = new DockPanel();
-                var img = new Image { Source = ShellIcons.ForApp(app.AppId, 32), Width = 24, Height = 24, Margin = new Thickness(0, 0, 10, 0) };
+                var img = new Image { Source = IconPacks.Find(app.Name, null, app.AppId, AppIndex.ExePath(app.AppId), 32) ?? ShellIcons.ForApp(app.AppId, 32), Width = 24, Height = 24, Margin = new Thickness(0, 0, 10, 0) };
                 DockPanel.SetDock(img, Dock.Left);
                 var add = Kit.Ghost(Kit.Icon(Icons.Add, 20, "Primary"), () => { _host.Command("favorite.toggle " + app.AppId); }, "Épingler", 5);
                 DockPanel.SetDock(add, Dock.Right);
@@ -842,16 +843,63 @@ public sealed class SettingsWindow : Window
             Switch(ig.WindowsAccent, "integrations.windowsAccent"));
         Row("Barres de titre", "La barre de titre de chaque fenêtre prend la couleur du thème (Windows 11)", Switch(ig.TitleBars, "integrations.titleBars"));
         Row("Explorateur de fichiers", "Mode sombre / clair du thème et fond translucide teinté (Mica) sur les fenêtres de l'Explorateur", Switch(ig.Explorer, "integrations.explorer"));
+        {
+            var status = Kit.Text("", 12, "OnSurfaceVariant");
+            bool inst = ExplorerSkin.Installed;
+            var btn = Buttons.Filled(inst ? Icons.Delete : Icons.Download, inst ? "Retirer" : "Installer", async () =>
+            {
+                string? err;
+                if (ExplorerSkin.Installed) err = await ExplorerSkin.UninstallAsync();
+                else err = await ExplorerSkin.InstallAsync(Theme.Current, Theme.Dark, new Progress<string>(m => status.Text = m));
+                if (err != null) status.Text = err;
+                else { _host.Notify("Explorateur", ExplorerSkin.Installed ? "Fond aux couleurs du thème installé : rouvre tes fenêtres de l'Explorateur." : "Extension retirée : rouvre tes fenêtres de l'Explorateur."); Refresh(); }
+            }, primary: !inst);
+            var box = new StackPanel { Orientation = Orientation.Horizontal };
+            box.Children.Add(btn);
+            Row("Contenu de l'Explorateur aux couleurs du thème",
+                "Windows ne permet pas de recolorer l'intérieur de l'Explorateur : WenexaShell installe ExplorerBlurMica (outil open source, LGPL), "
+                + "qui rend son fond translucide et teinté par ton thème. Windows demande les droits administrateur. "
+                + "En cas de souci, maintiens Échap en ouvrant l'Explorateur, puis retire-le ici.", box);
+            _page.Children.Add(status);
+        }
         Section("Applications");
         bool wt = ThemeSync.TerminalSettingsFiles().Any();
         Row("Terminal Windows", wt ? "Palette « Wenexa » mise à jour avec le thème" : "Terminal Windows introuvable", Switch(ig.Terminal, "integrations.terminal"));
         Row("Spotify", AppSkins.SpotifyIsStore ? "La version du Microsoft Store ne peut pas être modifiée : installe Spotify depuis spotify.com"
-                       : AppSkins.SpotifyInstalled ? "Couleurs du thème intégrées à Spotify, sans outil externe (au prochain démarrage de Spotify). Désactiver remet Spotify d'origine."
+                       : AppSkins.SpotifyInstalled ? "Couleurs du thème intégrées à Spotify, sans Spicetify (retiré s'il était présent, avec sauvegarde). Pris en compte au démarrage de Spotify. Désactiver remet Spotify d'origine."
                        : "Spotify n'est pas installé",
             Switch(ig.Spotify, "integrations.spotify"));
-        Row("Discord", AppSkins.DiscordInstalled ? "Couleurs du thème intégrées à Discord, sans Vencord (redémarre Discord une fois, ensuite c'est en direct). Modifier Discord est contraire à ses conditions d'utilisation, comme Vencord."
+        if (ig.Spotify && AppSkins.SpotifyInstalled && !AppSkins.SpotifyIsStore)
+        {
+            var st = Kit.Text(AppSkins.SpotifyNeedsRestart ? "Spotify doit redémarrer pour prendre les couleurs." : "", 12, "OnSurfaceVariant");
+            var box = new StackPanel { Orientation = Orientation.Horizontal };
+            box.Children.Add(Buttons.Filled(Icons.Refresh, "Appliquer et redémarrer Spotify", async () =>
+            {
+                st.Text = "Redémarrage de Spotify…";
+                bool ok = await AppSkins.RestartSpotifyAsync();
+                st.Text = ok ? "Spotify a redémarré aux couleurs du thème." : "Spotify n'a pas pu être habillé (détails dans le journal).";
+            }, primary: false));
+            Row("Spotify : redémarrage", "Ferme Spotify, applique les couleurs puis le relance.", box);
+            _page.Children.Add(st);
+        }
+        Row("Discord", AppSkins.DiscordInstalled ? "Couleurs du thème dans Discord, sans Vencord. Le nouveau Discord (2.x) ne se modifie plus sur le disque : il prend les couleurs en direct quand il est lancé par « Appliquer et redémarrer Discord ». "
+                                                 + "Attention : un port de débogage local (127.0.0.1, port au hasard) reste ouvert tant que ce Discord tourne ; pendant ce temps, un programme de ton ordinateur pourrait piloter ta session Discord. "
+                                                 + "Au démarrage de Windows, Discord se lance sans couleurs jusqu'au prochain clic. Modifier Discord est contraire à ses conditions d'utilisation, comme Vencord."
                        : "Discord n'est pas installé",
             Switch(ig.Discord, "integrations.discord"));
+        if (ig.Discord && AppSkins.DiscordInstalled)
+        {
+            var st = Kit.Text(AppSkins.DiscordLive ? "Couleurs actives en direct." : "", 12, "OnSurfaceVariant");
+            var box = new StackPanel { Orientation = Orientation.Horizontal };
+            box.Children.Add(Buttons.Filled(Icons.Refresh, "Appliquer et redémarrer Discord", async () =>
+            {
+                st.Text = "Redémarrage de Discord…";
+                bool ok = await AppSkins.RestartDiscordAsync();
+                st.Text = ok ? "Discord a redémarré aux couleurs du thème (elles suivront le shell en direct)." : "Discord a redémarré, mais les couleurs ne sont pas encore actives (détails dans le journal).";
+            }, primary: false));
+            Row("Discord : redémarrage", "Ferme Discord, puis le relance avec les couleurs du thème.", box);
+            _page.Children.Add(st);
+        }
         bool code = ThemeSync.VsCodeUserDirs().Any();
         Row("VS Code", code ? "Thème « Wenexa » installé et choisi automatiquement, mis à jour avec tes couleurs"
                             : "VS Code n'est pas installé : le thème s'installera tout seul dès qu'il le sera",
@@ -876,6 +924,22 @@ public sealed class SettingsWindow : Window
             Buttons.Filled(Icons.Terminal, "Installer le terminal Wenexa", () => _host.Command("terminal.setup")),
             Buttons.Filled(Icons.Terminal, "Terminal déroulant (Win+²)", () => _host.Command("special.toggle term"), primary: false),
             Buttons.Filled(Icons.Delete, "Désinstaller", () => _host.Command("terminal.setup uninstall"), primary: false));
+        // logo affiche par fastfetch en haut du terminal
+        string cur = ig.TerminalLogo;
+        bool custom = cur is not ("wenexa" or "windows" or "none" or "");
+        var logos = new WrapPanel();
+        foreach (var (k, label) in TerminalFetch.Logos)
+        {
+            bool on = k == "custom" ? custom : k == cur || (k == "wenexa" && cur == "");
+            logos.Children.Add(Chip(label, on, () =>
+            {
+                if (k != "custom") { Set("integrations.terminalLogo", k); ThemeSync.Run(force: true); Refresh(); return; }
+                var dlg = new Microsoft.Win32.OpenFileDialog { Filter = "Images|*.png;*.jpg;*.jpeg;*.bmp;*.ico;*.gif", Title = "Logo du terminal" };
+                if (dlg.ShowDialog(this) == true) { Set("integrations.terminalLogo", dlg.FileName); ThemeSync.Run(force: true); Refresh(); }
+            }));
+        }
+        Row("Logo du terminal", TerminalFetch.Installed ? "Dessiné aux couleurs du thème à côté des infos de fastfetch (ouvre un nouveau terminal pour le voir)"
+                                                        : "Installe d'abord le terminal Wenexa", logos);
     }
 
     private void SystemPage()

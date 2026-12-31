@@ -51,17 +51,27 @@ public static class Dwindle
         var leaf = new DwindleNode { Window = w };
         if (ws.Tree == null) { ws.Tree = leaf; return; }
         var leaves = ws.Tree.Leaves().ToList();
-        // la fenetre qui avait le focus avant celle-ci (celle-ci vient souvent de le prendre)
-        var target = leaves.FirstOrDefault(l => l.Window == ws.PreviousFocus) ?? leaves.FirstOrDefault(l => l.Window == ws.Focused) ?? leaves[^1];
         var rects = new Dictionary<ManagedWindow, Native.RECT>();
         Compute(ws.Tree, area, gap, rects);
+        // comme Hyprland : on coupe la fenetre qui est sous la souris, du cote ou est la souris
+        Native.GetCursorPos(out var cur);
+        bool mouseInside = cur.X >= area.Left && cur.X < area.Right && cur.Y >= area.Top && cur.Y < area.Bottom;
+        DwindleNode? target = null;
+        if (mouseInside)
+            target = leaves.FirstOrDefault(l => rects.TryGetValue(l.Window!, out var lr) && cur.X >= lr.Left && cur.X < lr.Right && cur.Y >= lr.Top && cur.Y < lr.Bottom);
+        // sinon la fenetre qui avait le focus avant celle-ci (celle-ci vient souvent de le prendre)
+        target ??= leaves.FirstOrDefault(l => l.Window == ws.PreviousFocus) ?? leaves.FirstOrDefault(l => l.Window == ws.Focused) ?? leaves[^1];
         var r = rects.TryGetValue(target.Window!, out var rr) ? rr : area;
 
         var split = new DwindleNode { SideBySide = r.Width >= r.Height, Parent = target.Parent };
         if (target.Parent == null) ws.Tree = split;
         else if (target.Parent.A == target) target.Parent.A = split;
         else target.Parent.B = split;
-        split.A = target; split.B = leaf;
+        // la nouvelle fenetre prend la moitie ou se trouve la souris (a droite / en bas sinon)
+        bool first = mouseInside && (split.SideBySide ? cur.X < (r.Left + r.Right) / 2 : cur.Y < (r.Top + r.Bottom) / 2)
+                     && cur.X >= r.Left && cur.X < r.Right && cur.Y >= r.Top && cur.Y < r.Bottom;
+        if (first) { split.A = leaf; split.B = target; }
+        else { split.A = target; split.B = leaf; }
         target.Parent = split; leaf.Parent = split;
     }
 

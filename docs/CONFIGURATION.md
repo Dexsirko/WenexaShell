@@ -43,7 +43,7 @@ Une clé absente garde sa valeur par défaut.
 | Clé | Défaut | Description |
 |---|---|---|
 | `enabled` | `true` | Fenêtres en tuiles (changer cette valeur relance le shell) |
-| `layout` | `"dwindle"` | `dwindle` ou `master` |
+| `layout` | `"dwindle"` | `dwindle` (comme Hyprland : la nouvelle fenêtre coupe en deux celle qui est sous la souris, du côté de la souris) ou `master` |
 | `gapsIn` / `gapsOut` | `5` / `10` | Espace entre les fenêtres / autour (valeurs de Caelestia) |
 | `splitRatio` | `0.5` | Taille de la première fenêtre |
 | `animations` / `animationMs` | `true` / `320` | Animations des fenêtres (courbes Material 3 comme Hyprland/Caelestia) : apparition, glissement entre bureaux, bureaux spéciaux qui descendent en fondu |
@@ -82,11 +82,12 @@ puis un raccourci : `"keybinds": { "Win+O": "special.toggle notes" }`.
 |---|---|---|
 | `windowsAccent` | `true` | Couleur d'accent de Windows aux couleurs du thème (tes réglages sont sauvegardés et remis quand tu désactives) |
 | `titleBars` | `true` | Barres de titre colorées (Windows 11) |
-| `terminal` | `true` | Palette « Wenexa » du Terminal Windows |
+| `terminal` | `true` | Palette « Wenexa » du Terminal Windows et config fastfetch aux couleurs du thème |
+| `terminalLogo` | `"wenexa"` | Logo de fastfetch dans le terminal : `wenexa`, `windows`, `none` ou le chemin d'une image (dessinée en blocs de couleur) |
 | `spotify` | `false` | Couleurs du thème dans Spotify, **sans outil externe** (WenexaShell ajoute sa feuille de style ; remise d'origine quand tu désactives, réappliquée après les mises à jour de Spotify). Pas possible avec la version du Microsoft Store |
 | `discord` | `false` | Couleurs du thème dans Discord, **sans Vencord** (redémarrer Discord une fois, ensuite en direct). Modifier le client Discord est contraire à ses conditions d'utilisation, comme Vencord : à activer en connaissance de cause. Le thème pour Vencord / BetterDiscord est aussi écrit s'ils sont installés |
 | `wallpaperEngine` | `true` | Couleurs tirées du fond Wallpaper Engine quand il tourne |
-| `explorer` | `true` | Explorateur de fichiers en mode sombre / clair du thème, avec fond Mica |
+| `explorer` | `true` | Explorateur de fichiers en mode sombre / clair du thème, avec fond Mica. Pour teinter aussi le contenu : Paramètres → Intégrations → *Contenu de l'Explorateur* (installe ExplorerBlurMica, outil open source, avec les droits administrateur) |
 | `vsCode` | `true` | Thème « Wenexa » pour VS Code (installé et choisi automatiquement, mis à jour avec tes couleurs) |
 | `jetBrains` | `true` | Jeu de couleurs « Wenexa » pour IntelliJ, PyCharm, Rider… (choisi par défaut) |
 
@@ -136,3 +137,8 @@ Le bouton *Télécharger Papirus* installe le pack Papirus tout seul. Une appli 
 Les notifications de Windows s'affichent façon Caelestia (en haut à droite, groupées par appli, glisser pour fermer)
 et restent dans le centre de notifications (`Win + Alt + N`, ou la cloche des réglages rapides).
 Paramètres → Système : *Ne pas déranger* et *Cacher les bannières de Windows* (remises quand tu désactives).
+
+## Jeux et fenêtres agrandies
+
+- Un jeu en plein écran sans bordure (Garry's Mod, etc.) appartient au bureau où il a été lancé : il est réduit quand tu changes de bureau et revient quand tu y retournes.
+- Le bouton *Agrandir* d'une fenêtre (ou `Win + Alt + F`) l'agrandit dans la zone du bureau, par-dessus les autres tuiles, sans couvrir la barre ni le cadre (comme `fullscreen 1` de Hyprland). `Win + F` reste le vrai plein écran.

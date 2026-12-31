@@ -79,7 +79,7 @@ public static class Theme
         void Brush(string key, Color c, bool translucent = false)
         {
             var target = translucent ? Color.FromArgb(a, c.R, c.G, c.B) : c;
-            if (smooth && Live.TryGetValue(key, out var live) && ReferenceEquals(res[key], live))
+            if (smooth && Live.TryGetValue(key, out var live) && !live.IsFrozen && ReferenceEquals(res[key], live))
                 live.BeginAnimation(SolidColorBrush.ColorProperty, new ColorAnimation(target, Motion.Ms(520)) { EasingFunction = Motion.Standard });
             else
             {

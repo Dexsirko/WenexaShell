@@ -200,20 +200,38 @@ public sealed class WindowManager : IDisposable
 
     // ------------------------------------------------------------------ gestion
 
-    private bool IsManageable(IntPtr h, out bool floating, out string process, out string cls, out string? path)
+    /// <summary>Jeu ou appli en plein ecran sans bordure : fenetre popup qui couvre tout son ecran.</summary>
+    private static bool LooksLikeGame(IntPtr h, long style, long ex)
     {
-        floating = false; process = ""; cls = ""; path = null;
+        if ((style & Native.WS_CAPTION) == Native.WS_CAPTION) return false;
+        if ((ex & Native.WS_EX_TOOLWINDOW) != 0 || (ex & Native.WS_EX_NOACTIVATE) != 0) return false;
+        if (Native.GetWindow(h, Native.GW_OWNER) != IntPtr.Zero) return false;
+        Native.GetWindowRect(h, out var r);
+        var mon = Native.Monitors().FirstOrDefault(m => m.Handle == Native.MonitorFromWindow(h, Native.MONITOR_DEFAULTTONEAREST));
+        if (mon.Bounds.Width == 0) return false;
+        return r.Left <= mon.Bounds.Left && r.Top <= mon.Bounds.Top && r.Right >= mon.Bounds.Right && r.Bottom >= mon.Bounds.Bottom;
+    }
+
+    private bool IsManageable(IntPtr h, out bool floating, out string process, out string cls, out string? path) =>
+        IsManageable(h, out floating, out _, out process, out cls, out path);
+
+    private bool IsManageable(IntPtr h, out bool floating, out bool game, out string process, out string cls, out string? path)
+    {
+        floating = false; game = false; process = ""; cls = ""; path = null;
         if (!Native.IsWindow(h) || !Native.IsWindowVisible(h) || Native.IsCloaked(h)) return false;
         long style = Native.Style(h), ex = Native.ExStyle(h);
         if ((style & Native.WS_CHILD) != 0 || (style & Native.WS_DISABLED) != 0) return false;
         if ((ex & Native.WS_EX_TOOLWINDOW) != 0 && (ex & Native.WS_EX_APPWINDOW) == 0) return false;
         if ((ex & Native.WS_EX_NOACTIVATE) != 0) return false;
         if (Native.GetWindow(h, Native.GW_OWNER) != IntPtr.Zero && (ex & Native.WS_EX_APPWINDOW) == 0) return false;
-        if ((style & Native.WS_CAPTION) != Native.WS_CAPTION && (style & Native.WS_THICKFRAME) == 0) return false;
         string title = Native.WindowTitle(h);
-        if (title.Length == 0) return false;
         uint pid = Native.ProcessId(h);
-        if (pid == _myPid) return false;
+        // un jeu en plein ecran (Garry's Mod...) appartient a son bureau : il se range quand on en change
+        game = pid != _myPid && title.Length > 0 && LooksLikeGame(h, style, ex);
+        if (!game && (style & Native.WS_CAPTION) != Native.WS_CAPTION && (style & Native.WS_THICKFRAME) == 0) return false;
+        if (title.Length == 0) return false;
+        // nos propres fenetres : seuls les Parametres sont geres (sinon ils restent sur tous les bureaux)
+        if (pid == _myPid && title != "Paramètres de WenexaShell") return false;
         cls = Native.ClassName(h);
         if (WindowRules.IgnoredClasses.Contains(cls)) return false;
         (process, path) = WindowRules.ProcessOf(pid);
@@ -221,7 +239,7 @@ public sealed class WindowManager : IDisposable
         if (WindowRules.Matches(_cfg.WindowManager.Ignore, process, cls, title)) return false;
         if (Native.IsElevated(pid)) return false; // Windows interdit de deplacer les fenetres administrateur
 
-        floating = (style & Native.WS_THICKFRAME) == 0
+        floating = game || pid == _myPid || (style & Native.WS_THICKFRAME) == 0
                    || (style & Native.WS_MAXIMIZEBOX) == 0
                    || (ex & Native.WS_EX_DLGMODALFRAME) != 0
                    || WindowRules.Matches(_cfg.WindowManager.Float, process, cls, title);
@@ -231,17 +249,18 @@ public sealed class WindowManager : IDisposable
     private bool TryManage(IntPtr h, bool initial)
     {
         if (_windows.ContainsKey(h)) return true;
-        if (!IsManageable(h, out bool floating, out string process, out string cls, out string? path)) return false;
+        if (!IsManageable(h, out bool floating, out bool game, out string process, out string cls, out string? path)) return false;
 
         var mon = MonitorOf(h);
         var special = SpecialFor(process, cls, Native.WindowTitle(h));
         var ws = special ?? mon?.Active ?? Workspaces[0];
-        var w = new ManagedWindow { Handle = h, Process = process, ClassName = cls, ExePath = path, Floating = floating, Workspace = ws };
+        var w = new ManagedWindow { Handle = h, Process = process, ClassName = cls, ExePath = path, Floating = floating, Workspace = ws, Game = game };
+        if (game) Log.Info($"{process} : jeu en plein écran, rangé avec le bureau {ws.Id}");
         int at = ws.Focused != null ? ws.Windows.IndexOf(ws.Focused) + 1 : ws.Windows.Count;
         ws.Windows.Insert(Math.Clamp(at, 0, ws.Windows.Count), w);
         _windows[h] = w;
 
-        if (_cfg.WindowManager.RoundedCorners)
+        if (_cfg.WindowManager.RoundedCorners && !game)
         {
             int pref = Native.DWMWCP_ROUND;
             Native.DwmSetWindowAttribute(h, Native.DWMWA_WINDOW_CORNER_PREFERENCE, ref pref, 4);
@@ -252,7 +271,24 @@ public sealed class WindowManager : IDisposable
             if (initial || mon == null) Hide(w);
             else ShowSpecial(special, CurrentMonitor() ?? mon);
         }
-        if (!initial && _anim.Enabled && special == null) w.PopIn = true;
+        if (!initial && _anim.Enabled && special == null && !game && !w.Floating)
+        {
+            w.PopIn = true;
+            // invisible tout de suite : on ne la voit pas a sa place d'origine avant qu'elle rejoigne sa tuile
+            if (PrepareFade(w)) Native.SetLayeredWindowAttributes(h, 0, 0, Native.LWA_ALPHA);
+            // filet de securite : si elle n'a pas ete placee avec animation (flottante, trop grande...), on la rend visible
+            var safety = new DispatcherTimer { Interval = TimeSpan.FromMilliseconds(1200) };
+            safety.Tick += (_, _) =>
+            {
+                safety.Stop();
+                if (!w.PopIn || !_windows.ContainsKey(h)) return;
+                w.PopIn = false;
+                w.Alpha = 0;
+                if (w.WeMadeLayered || w.Alpha == 0) Native.SetLayeredWindowAttributes(h, 0, 255, Native.LWA_ALPHA);
+                Decorate(w);
+            };
+            safety.Start();
+        }
         Decorate(w);
         if (!initial) { RequestRetile(); Changed?.Invoke(); }
         return true;
@@ -316,6 +352,14 @@ public sealed class WindowManager : IDisposable
         }
         var area = AreaFor(ws, mon);
         var tiles = ws.Tiled.ToList();
+        // fenetre agrandie (bouton Agrandir, double-clic sur le titre) : elle prend toute la zone, par-dessus, comme "fullscreen 1" de Hyprland
+        if (ws.Maximized is { } mx && (!_windows.ContainsKey(mx.Handle) || mx.Workspace != ws)) ws.Maximized = null;
+        if (ws.Maximized is { } max)
+        {
+            Place(max, area, animate: true, adjustFrame: true);
+            Native.SetWindowPos(max.Handle, Native.HWND_TOP, 0, 0, 0, 0, Native.SWP_NOMOVE | Native.SWP_NOSIZE | Native.SWP_NOACTIVATE);
+            tiles.Remove(max);
+        }
         if (ws.Layout.Equals("master", StringComparison.OrdinalIgnoreCase))
         {
             var rects = Layouts.Compute(ws.Layout, area, tiles.Count, ws.Ratio, _cfg.WindowManager.GapsIn);
@@ -393,6 +437,14 @@ public sealed class WindowManager : IDisposable
                 foreach (var w in ws.Windows.ToList())
                 {
                     if (w.Floating && !ws.IsSpecial) continue;
+                    if (!w.Game && ws.Fullscreen != w && Native.IsWindow(w.Handle) && Native.IsZoomed(w.Handle) && !_anim.IsAnimating(w.Handle))
+                    {
+                        // l'appli s'est agrandie toute seule (bouton Agrandir) : Windows la poserait sur le cadre et la barre
+                        Native.ShowWindow(w.Handle, Native.SW_RESTORE);
+                        ws.Maximized = ws.Maximized == w ? null : w;
+                        RequestRetile();
+                        continue;
+                    }
                     if (w.LastTarget is not { } t || _anim.IsAnimating(w.Handle) || !Native.IsWindow(w.Handle) || Native.IsIconic(w.Handle) || Native.IsZoomed(w.Handle)) continue;
                     if (ws.Fullscreen == w) continue;
                     var vr = Native.VisibleRect(w.Handle);
@@ -454,7 +506,11 @@ public sealed class WindowManager : IDisposable
     private void Place(ManagedWindow w, Native.RECT target, bool animate, bool adjustFrame)
     {
         var h = w.Handle;
-        if (Native.IsZoomed(h)) { Native.ShowWindow(h, Native.SW_RESTORE); animate = false; }
+        if (Native.IsZoomed(h))
+        {
+            Native.ShowWindow(h, Native.SW_RESTORE);
+            animate = false;
+        }
         Native.GetWindowRect(h, out var wr);
         var raw = target;
         if (adjustFrame)
@@ -467,6 +523,13 @@ public sealed class WindowManager : IDisposable
         }
         if (!w.LastTarget.Equals(target)) w.DriftFixes = 0;
         w.LastTarget = target;
+        if (w.PopIn && !animate)
+        {
+            w.PopIn = false;
+            Native.SetLayeredWindowAttributes(h, 0, 255, Native.LWA_ALPHA);
+            w.Alpha = 0;
+            Decorate(w);
+        }
         if (w.PopIn && animate && _anim.Enabled)
         {
             // comme Hyprland : la nouvelle fenetre grandit depuis 85 % de sa taille, en fondu
@@ -513,7 +576,8 @@ public sealed class WindowManager : IDisposable
     private void Decorate(ManagedWindow w)
     {
         var h = w.Handle;
-        if (!Native.IsWindow(h)) return;
+        if (!Native.IsWindow(h) || w.Game) return; // un jeu garde son rendu tel quel
+        if (w.PopIn && _anim.Enabled) return; // l'animation d'apparition posera la transparence a la fin
         bool focused = Focused == w;
         bool fullscreen = w.Workspace?.Fullscreen == w;
 
@@ -641,14 +705,15 @@ public sealed class WindowManager : IDisposable
         if (!_hiddenByUs.Add(w.Handle)) return;
         Remember(SafetyState.Current.Hidden, w.Handle);
         _anim.Cancel(w.Handle);
-        Native.ShowWindowAsync(w.Handle, Native.SW_HIDE);
+        // un jeu est reduit plutot que cache (DirectX supporte mal d'etre cache)
+        Native.ShowWindowAsync(w.Handle, w.Game ? Native.SW_SHOWMINNOACTIVE : Native.SW_HIDE);
     }
 
     private void Show(ManagedWindow w)
     {
         if (!_hiddenByUs.Remove(w.Handle)) return;
         Forget(SafetyState.Current.Hidden, w.Handle);
-        Native.ShowWindowAsync(w.Handle, Native.SW_SHOWNA);
+        Native.ShowWindowAsync(w.Handle, w.Game ? Native.SW_RESTORE : Native.SW_SHOWNA);
     }
 
     private void FocusWindow(ManagedWindow? w)
@@ -779,6 +844,16 @@ public sealed class WindowManager : IDisposable
         Decorate(w);
         Layout(ws, mon);
         FullscreenChanged?.Invoke(mon);
+    }
+
+    /// <summary>Agrandir la fenetre active dans la zone du bureau (la barre et le cadre restent), comme "fullscreen 1" de Hyprland.</summary>
+    public void ToggleMaximize()
+    {
+        var w = Focused;
+        if (w?.Workspace?.Monitor is not { } mon || w.Floating) return;
+        var ws = w.Workspace;
+        ws.Maximized = ws.Maximized == w ? null : w;
+        Layout(ws, mon);
     }
 
     public bool IsWmFullscreen(MonitorState mon) => mon.Active?.Fullscreen != null;

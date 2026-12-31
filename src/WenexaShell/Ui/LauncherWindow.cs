@@ -1,3 +1,4 @@
+using System.Diagnostics;
 using System.IO;
 using System.Windows;
 using System.Windows.Controls;
@@ -10,7 +11,7 @@ namespace WenexaShell.Ui;
 
 /// <summary>
 /// Lanceur (touche Windows) : applications, calculatrice, actions avec "&gt;",
-/// fonds d'ecran (&gt;wallpaper) et themes (&gt;scheme).
+/// fonds d'ecran (&gt;wallpaper : carrousel comme Caelestia, images + Wallpaper Engine) et themes (&gt;scheme).
 /// </summary>
 public sealed class LauncherWindow : PanelWindow
 {
@@ -23,7 +24,34 @@ public sealed class LauncherWindow : PanelWindow
     private List<Item> _items = [];
     private int _sel;
 
-    protected override Size PanelSize => new(640, 74 + App.Config.Launcher.MaxShown * 58 + 40);
+    // mode fonds d'ecran (>wallpaper) : carrousel, panneau plus large
+    private readonly WallpaperCarousel _carousel = new() { Margin = new Thickness(0, 0, 0, 4) };
+    private bool _wallMode;
+    private List<WallChoice>? _wallAll;
+    private string? _wallCurrent;
+    private string? _pendingText;
+    private bool _opening;
+    private EventHandler? _resizeTick;
+
+    private static Size NormalSize => new(640, 74 + App.Config.Launcher.MaxShown * 58 + 40);
+
+    /// <summary>En mode fonds : presque toute la largeur de l'ecran (max 1240), assez haut pour le carrousel.</summary>
+    private Size WallSize
+    {
+        get
+        {
+            double w = 1100;
+            if (Monitor is { } m && m.Scale > 0)
+            {
+                var (_, content) = ShellLayout.Compute(App.Config, m.Bounds, m.Scale);
+                double r = App.Config.Border.Enabled ? App.Config.Appearance.Rounding : 0;
+                w = Math.Clamp(content.Width / m.Scale - 2 * r - 64, 640, 1240);
+            }
+            return new(w, Math.Max(NormalSize.Height, WallpaperCarousel.PreferredHeight + 130));
+        }
+    }
+
+    protected override Size PanelSize => _wallMode ? WallSize : NormalSize;
 
     public LauncherWindow(ShellHost host) : base("bottom")
     {
@@ -64,34 +92,66 @@ public sealed class LauncherWindow : PanelWindow
         DockPanel.SetDock(search, Dock.Bottom);
         DockPanel.SetDock(_hint, Dock.Bottom);
         DockPanel.SetDock(_list, Dock.Bottom);
+        DockPanel.SetDock(_carousel, Dock.Bottom);
+        _carousel.Visibility = Visibility.Collapsed;
+        _carousel.Activated += ApplyWall;
+        _carousel.SelectionChanged += UpdateWallHint;
         stack.Children.Add(search);
         stack.Children.Add(_hint);
         stack.Children.Add(_list);
+        stack.Children.Add(_carousel);
         Body.Child = stack;
         Body.Padding = new Thickness(12, 12, 12, 14);
     }
 
     protected override void OnOpening()
     {
-        _input.Text = "";
+        // le texte (ex. ">fond ") est pose avant que le panneau lise sa taille : il s'ouvre directement a la bonne largeur
+        _opening = true;
+        StopResize();
+        _input.Text = _pendingText ?? "";
+        _pendingText = null;
         Refresh();
+        // la liste Wallpaper Engine se prepare en arriere-plan (lecture des project.json)
+        if (WallpaperEngine.Installed) _ = Task.Run(() => { try { WallpaperEngine.Projects(); } catch { } });
     }
 
     protected override void OnOpened()
     {
+        _opening = false;
+        _input.CaretIndex = _input.Text.Length;
         _input.Focus();
         Keyboard.Focus(_input);
     }
 
+    protected override void OnClosing() => StopResize();
+
     public void OpenWith(Wm.MonitorState mon, string text)
     {
-        if (!IsOpen) Open(mon);
-        _input.Text = text;
+        if (!IsOpen) { _pendingText = text; Open(mon); }
+        else _input.Text = text;
         _input.CaretIndex = text.Length;
     }
 
     private void OnKey(object sender, KeyEventArgs e)
     {
+        if (_wallMode)
+        {
+            // carrousel : fleches et Entree ; le reste (lettres) sert a chercher par nom
+            switch (e.Key)
+            {
+                case Key.Left: case Key.Up: _carousel.Step(-1); e.Handled = true; return;
+                case Key.Right: case Key.Down: _carousel.Step(1); e.Handled = true; return;
+                case Key.PageUp: _carousel.Step(-5); e.Handled = true; return;
+                case Key.PageDown: _carousel.Step(5); e.Handled = true; return;
+                case Key.Tab: e.Handled = true; return;
+                case Key.Enter:
+                    // applique et garde le lanceur ouvert (jamais de fermeture ici)
+                    if (_carousel.Selected is { } w) ApplyWall(w);
+                    e.Handled = true; return;
+            }
+            return;
+        }
         switch (e.Key)
         {
             case Key.Down: Select(_sel - 1); e.Handled = true; break;
@@ -144,8 +204,8 @@ public sealed class LauncherWindow : PanelWindow
 
     private List<Item> Actions() =>
     [
-        ActionItem("fond", "Fonds d'écran", "Choisir un fond d'écran (et ses couleurs)  ·  >fond", Icons.Wallpaper, () => Goto(">fond "), keep: true),
-        ActionItem("random", "Fond aléatoire", "Un fond d'écran au hasard dans le dossier", Icons.Casino, () => _host.Command("wallpaper.random"), keep: true),
+        ActionItem("fond", "Fonds d'écran", "Images et Wallpaper Engine, en carrousel (et leurs couleurs)  ·  >fond", Icons.Wallpaper, () => Goto(">fond "), keep: true),
+        ActionItem("random", "Fond aléatoire", "Un fond au hasard (dossier d'images et Wallpaper Engine)", Icons.Casino, RandomWall, keep: true),
         ActionItem("theme", "Thème de couleurs", "dynamic, mocha, nord, gruvbox, rosepine, tokyonight  ·  >theme", Icons.Palette, () => Goto(">theme "), keep: true),
         ActionItem("dark", "Mode sombre", "Couleurs sombres", Icons.Dark, () => _host.Command("scheme.mode dark"), keep: true),
         ActionItem("light", "Mode clair", "Couleurs claires", Icons.Light, () => _host.Command("scheme.mode light"), keep: true),
@@ -173,18 +233,12 @@ public sealed class LauncherWindow : PanelWindow
 
         if (Sub(q, WallpaperWords, out string f))
         {
-            string dir = App.Config.WallpapersDir;
-            var files = Wallpaper.List(dir).Where(p => f.Length == 0 || Fuzzy.Score(f, Path.GetFileNameWithoutExtension(p)) > 0);
-            foreach (var p in files.Take(max))
-                items.Add(new Item(Path.GetFileNameWithoutExtension(p), Path.GetDirectoryName(p) ?? "", () => ShellIcons.Thumbnail(p, 96), null,
-                    () => _host.Command($"wallpaper.set {p}"), Wide: true, Keep: true));
-            if (WallpaperEngine.Installed)
-                foreach (var we in WallpaperEngine.List().Where(w => f.Length == 0 || Fuzzy.Score(f, w.Title) > 0).Take(max))
-                    items.Add(new Item(we.Title, "Wallpaper Engine (fond animé)", () => ShellIcons.Thumbnail(we.Preview, 96), null,
-                        () => _host.Command($"wallpaper.engine {we.Project}"), Wide: true, Keep: true));
-            _hint.Text = items.Count == 0 ? $"Aucune image dans {dir}" : "Entrée : appliquer (le lanceur reste ouvert pour comparer)  ·  Échap : fermer";
+            ShowWalls(f);
+            return;
         }
-        else if (Sub(q, SchemeWords, out f))
+        SetWallMode(false);
+
+        if (Sub(q, SchemeWords, out f))
         {
             foreach (var n in Theme.Names.Where(n => f.Length == 0 || n.Contains(f, StringComparison.OrdinalIgnoreCase) || Theme.Label(n).Contains(f, StringComparison.OrdinalIgnoreCase)))
                 items.Add(new Item(Theme.Label(n), n == "dynamic" ? "Couleurs tirées du fond d'écran" : "Thème fixe", null, Icons.Palette, () => _host.Command($"scheme.set {n}"), Keep: true));
@@ -224,6 +278,130 @@ public sealed class LauncherWindow : PanelWindow
         _items = items.Take(max).ToList();
         _sel = 0;
         Render();
+    }
+
+    // ------------------------------------------------------------------ fonds d'ecran (carrousel)
+
+    private void ShowWalls(string filter)
+    {
+        bool entering = !_wallMode;
+        SetWallMode(true);
+        _items = [];
+        if (entering || _wallAll == null)
+        {
+            try { _wallAll = WallChoice.All(App.Config.WallpapersDir); }
+            catch (Exception ex) { Log.Error("Lanceur : fonds", ex); _wallAll = []; }
+            _wallCurrent = WallChoice.CurrentKey();
+        }
+        var all = _wallAll;
+        List<WallChoice> shown;
+        int select = 0;
+        if (filter.Length == 0)
+        {
+            shown = all;
+            if (_wallCurrent != null)
+                select = Math.Max(0, shown.FindIndex(w => string.Equals(w.Key, _wallCurrent, StringComparison.OrdinalIgnoreCase)));
+        }
+        else
+            shown = all.Select(w => (w, s: Fuzzy.Score(filter, w.Title))).Where(x => x.s > 0)
+                .OrderByDescending(x => x.s).Select(x => x.w).ToList();
+
+        string title, detail;
+        if (all.Count == 0)
+        {
+            title = "Aucun fond d'écran trouvé";
+            detail = $"Ajoute des images dans {App.Config.WallpapersDir}"
+                + (WallpaperEngine.Installed ? ". Aucun fond Wallpaper Engine installé non plus (abonne-toi à des fonds sur le Workshop)."
+                                             : ", ou installe Wallpaper Engine (Steam) pour tes fonds animés.");
+        }
+        else
+        {
+            title = $"Aucun fond ne correspond à « {filter} »";
+            detail = "Efface la recherche pour revoir les " + all.Count + " fonds.";
+        }
+        _carousel.SetItems(shown, select, _wallCurrent, title, detail, animate: entering);
+        UpdateWallHint();
+    }
+
+    private void UpdateWallHint()
+    {
+        if (!_wallMode) return;
+        if (_carousel.Selected is { } s)
+            _hint.Text = $"{_carousel.SelectedIndex + 1} / {_carousel.Count}  ·  {(s.Engine ? "Wallpaper Engine · " + s.KindLabel : "Image")}"
+                + "  ·  ← → ou molette : parcourir  ·  tape pour chercher  ·  Entrée : appliquer (le lanceur reste ouvert)  ·  Échap : fermer";
+        else
+            _hint.Text = "Tape un nom pour chercher  ·  Échap : fermer";
+    }
+
+    /// <summary>Applique le fond (image : commande wallpaper.set ; Wallpaper Engine : wallpaper.engine). Le lanceur reste ouvert.</summary>
+    private void ApplyWall(WallChoice w)
+    {
+        try
+        {
+            _host.Command(w.Command);
+            _wallCurrent = w.Key;
+            _carousel.MarkCurrent(w.Key);
+        }
+        catch (Exception ex) { Log.Error("Lanceur : fond", ex); }
+        _input.Focus();
+        Keyboard.Focus(_input);
+    }
+
+    private void RandomWall()
+    {
+        var all = _wallAll ?? WallChoice.All(App.Config.WallpapersDir);
+        var cur = WallChoice.CurrentKey();
+        var pool = all.Where(w => !string.Equals(w.Key, cur, StringComparison.OrdinalIgnoreCase)).ToList();
+        if (pool.Count == 0) pool = all;
+        if (pool.Count == 0) { _host.Command("wallpaper.random"); return; } // le shell affiche « Aucun fond d'écran »
+        _host.Command(pool[Random.Shared.Next(pool.Count)].Command);
+    }
+
+    private void SetWallMode(bool on)
+    {
+        if (_wallMode == on) return;
+        _wallMode = on;
+        _list.Visibility = on ? Visibility.Collapsed : Visibility.Visible;
+        _carousel.Visibility = on ? Visibility.Visible : Visibility.Collapsed;
+        if (!on) { _wallAll = null; _carousel.Clear(); }
+        if (IsOpen && !_opening) AnimateResize();
+    }
+
+    /// <summary>Position du panneau (pixels physiques) pour la taille actuelle : meme calcul que PanelWindow.Open (ancre en bas).</summary>
+    private Native.RECT TargetRect(Wm.MonitorState mon)
+    {
+        var (_, content) = ShellLayout.Compute(App.Config, mon.Bounds, mon.Scale);
+        double s = mon.Scale, r = App.Config.Border.Enabled ? App.Config.Appearance.Rounding : 0;
+        var size = PanelSize;
+        int w = (int)Math.Round((size.Width + 2 * r) * s), h = (int)Math.Round(size.Height * s);
+        int x = (content.Left + content.Right) / 2 - w / 2, y = content.Bottom - h;
+        return new Native.RECT(x, y, x + w, y + h);
+    }
+
+    /// <summary>Le panneau s'elargit (ou se resserre) en douceur quand on entre ou sort du mode fonds.</summary>
+    private void AnimateResize()
+    {
+        if (Monitor is not { } mon) return;
+        StopResize();
+        var to = TargetRect(mon);
+        double dur = Motion.Ms(380).TotalMilliseconds;
+        if (dur <= 1 || !Native.GetWindowRect(Handle, out var from)) { PlacePx(to); return; }
+        var clock = Stopwatch.StartNew();
+        _resizeTick = (_, _) =>
+        {
+            double t = Math.Min(1, clock.Elapsed.TotalMilliseconds / dur), k = Motion.EmphasizedDecel.Ease(t);
+            int L(int a, int b) => (int)Math.Round(a + (b - a) * k);
+            PlacePx(new Native.RECT(L(from.Left, to.Left), L(from.Top, to.Top), L(from.Right, to.Right), L(from.Bottom, to.Bottom)));
+            if (t >= 1) StopResize();
+        };
+        CompositionTarget.Rendering += _resizeTick;
+    }
+
+    private void StopResize()
+    {
+        if (_resizeTick == null) return;
+        CompositionTarget.Rendering -= _resizeTick;
+        _resizeTick = null;
     }
 
     private void Select(int i)
