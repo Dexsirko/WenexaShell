@@ -38,6 +38,7 @@ public sealed class WindowAnimator
     }
 
     public void Cancel(IntPtr h) => _anims.Remove(h);
+    public bool IsAnimating(IntPtr h) => _anims.ContainsKey(h);
 
     private static int Lerp(int a, int b, double t) => (int)Math.Round(a + (b - a) * t);
 

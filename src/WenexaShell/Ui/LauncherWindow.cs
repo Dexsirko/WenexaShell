@@ -14,7 +14,7 @@ namespace WenexaShell.Ui;
 /// </summary>
 public sealed class LauncherWindow : PanelWindow
 {
-    private sealed record Item(string Title, string Subtitle, Func<ImageSource?>? Image, string? Glyph, Action Run, string? Complete = null);
+    private sealed record Item(string Title, string Subtitle, Func<ImageSource?>? Image, string? Glyph, Action Run, string? Complete = null, string? AppId = null, bool Wide = false);
 
     private readonly ShellHost _host;
     private readonly TextBox _input = new();
@@ -56,7 +56,7 @@ public sealed class LauncherWindow : PanelWindow
         DockPanel.SetDock(icon, Dock.Left);
         searchRow.Children.Add(icon);
         searchRow.Children.Add(field);
-        var search = new Border { CornerRadius = new CornerRadius(999), Child = searchRow, Margin = new Thickness(0, 8, 0, 0) };
+        var search = new Pill { Child = searchRow, Margin = new Thickness(0, 8, 0, 0) };
         search.SetResourceReference(Border.BackgroundProperty, "SurfaceContainer");
 
         _hint.Margin = new Thickness(10, 0, 10, 6);
@@ -102,7 +102,20 @@ public sealed class LauncherWindow : PanelWindow
             case Key.Enter:
                 if (_items.Count > 0) RunItem(_items[_sel]);
                 e.Handled = true; break;
+            case Key.P when (Keyboard.Modifiers & ModifierKeys.Control) != 0:
+                TogglePin();
+                e.Handled = true; break;
         }
+    }
+
+    /// <summary>Epingle ou retire l'appli selectionnee des favoris.</summary>
+    private void TogglePin()
+    {
+        if (_items.Count == 0 || _items[_sel].AppId is not { } id) return;
+        int sel = _sel;
+        _host.Command("favorite.toggle " + id);
+        Refresh();
+        Select(sel);
     }
 
     private void RunItem(Item it)
@@ -125,7 +138,12 @@ public sealed class LauncherWindow : PanelWindow
         ActionItem("logout", "Se déconnecter", "", Icons.Logout, () => _host.Command("power logout")),
         ActionItem("reboot", "Redémarrer", "", Icons.Restart, () => _host.Command("power reboot")),
         ActionItem("shutdown", "Éteindre", "", Icons.Power, () => _host.Command("power shutdown")),
-        ActionItem("config", "Configuration", Paths.ConfigFile, Icons.Settings, () => _host.Command("config.open")),
+        ActionItem("settings", "Paramètres de WenexaShell", "Apparence, barre, fenêtres, raccourcis, intégrations", Icons.Tune, () => _host.Command("settings.open")),
+        ActionItem("music", "Musique", "Bureau spécial musique (Spotify)", Icons.Music, () => _host.Command("special.toggle music")),
+        ActionItem("chat", "Discussion", "Bureau spécial discussion (Discord)", Icons.Forum, () => _host.Command("special.toggle chat")),
+        ActionItem("term", "Terminal déroulant", "Terminal qui s'affiche par-dessus (Win+²)", Icons.Terminal, () => _host.Command("special.toggle term")),
+        ActionItem("awake", KeepAwake.On ? "Ne plus rester éveillé" : "Rester éveillé", "Empêche la veille et l'extinction de l'écran", Icons.Coffee, () => _host.Command("awake.toggle")),
+        ActionItem("config", "Fichier de configuration", Paths.ConfigFile, Icons.Code, () => _host.Command("config.open")),
         ActionItem("reload", "Recharger le shell", "Relit la configuration et redémarre", Icons.Refresh, () => _host.Command("shell.reload")),
         ActionItem("recover", "Rendre toutes les fenêtres", "Si une fenêtre a disparu", Icons.Window, () => _host.Command("shell.recover")),
         ActionItem("quit", "Quitter WenexaShell", "Remet Windows comme avant", Icons.Close, () => _host.Command("shell.quit")),
@@ -144,7 +162,11 @@ public sealed class LauncherWindow : PanelWindow
             var files = Wallpaper.List(dir).Where(p => f.Length == 0 || Fuzzy.Score(f, Path.GetFileNameWithoutExtension(p)) > 0);
             foreach (var p in files.Take(max))
                 items.Add(new Item(Path.GetFileNameWithoutExtension(p), Path.GetDirectoryName(p) ?? "", () => ShellIcons.Thumbnail(p, 96), null,
-                    () => _host.Command($"wallpaper.set {p}")));
+                    () => _host.Command($"wallpaper.set {p}"), Wide: true));
+            if (WallpaperEngine.Installed)
+                foreach (var we in WallpaperEngine.List().Where(w => f.Length == 0 || Fuzzy.Score(f, w.Title) > 0).Take(max))
+                    items.Add(new Item(we.Title, "Wallpaper Engine (fond animé)", () => ShellIcons.Thumbnail(we.Preview, 96), null,
+                        () => _host.Command($"wallpaper.engine {we.Project}"), Wide: true));
             _hint.Text = items.Count == 0 ? $"Aucune image dans {dir}" : "Entrée : appliquer le fond d'écran et ses couleurs";
         }
         else if (q.StartsWith(">scheme", StringComparison.OrdinalIgnoreCase))
@@ -171,9 +193,18 @@ public sealed class LauncherWindow : PanelWindow
                 string res = Calculator.Format(v);
                 items.Add(new Item(res, $"{q.TrimStart('=')} =   (Entrée : copier)", null, Icons.Calculate, () => Clipboard.SetText(res)));
             }
-            foreach (var app in _host.Apps.Search(q, App.Config.Launcher.Hidden).Take(max))
-                items.Add(new Item(app.Name, "Application", () => ShellIcons.ForApp(app.AppId, 48), null, () => { _host.Apps.Used(app); Launch.AppId(app.AppId); }));
-            _hint.Text = q.Length == 0 ? "Tape pour chercher  ·  > actions  ·  >wallpaper fonds d'écran" : "";
+            var favs = new HashSet<string>(App.Config.Launcher.Favorites, StringComparer.OrdinalIgnoreCase);
+            var apps = _host.Apps.Search(q, App.Config.Launcher.Hidden);
+            // sans recherche : les favoris d'abord, dans l'ordre choisi
+            if (q.Length == 0)
+                apps = App.Config.Launcher.Favorites.Select(_host.Apps.Find).OfType<AppEntry>().Concat(apps.Where(a => !favs.Contains(a.AppId)));
+            foreach (var app in apps.Take(max))
+            {
+                bool fav = favs.Contains(app.AppId);
+                items.Add(new Item(app.Name, fav ? "★ Favori" : "Application", () => ShellIcons.ForApp(app.AppId, 48), null,
+                    () => { _host.Apps.Used(app); Launch.AppId(app.AppId); }, AppId: app.AppId));
+            }
+            _hint.Text = q.Length == 0 ? "Ctrl+P : épingler / désépingler  ·  > actions  ·  >wallpaper fonds d'écran" : "Ctrl+P : épingler aux favoris";
         }
 
         _items = items.Take(max).ToList();
@@ -198,7 +229,7 @@ public sealed class LauncherWindow : PanelWindow
             FrameworkElement visual;
             var img = it.Image?.Invoke();
             if (img != null)
-                visual = new Image { Source = img, Width = it.Subtitle.Contains('\\') ? 64 : 34, Height = 34, Stretch = Stretch.UniformToFill };
+                visual = new Image { Source = img, Width = it.Wide ? 64 : 34, Height = 34, Stretch = Stretch.UniformToFill };
             else
                 visual = Kit.Icon(it.Glyph ?? Icons.Apps, 24, i == _sel ? "OnPrimaryContainer" : "Primary");
             visual.Margin = new Thickness(6, 0, 14, 0);
@@ -217,6 +248,7 @@ public sealed class LauncherWindow : PanelWindow
             if (i != _sel) b.Background = Brushes.Transparent;
             b.MouseEnter += (_, _) => { if (_sel != index) { _sel = index; Render(); } };
             b.MouseLeftButtonUp += (_, _) => RunItem(it);
+            b.MouseRightButtonUp += (_, _) => { _sel = index; TogglePin(); };
             // les resultats s'affichent de bas en haut, le meilleur pres de la barre de recherche
             _list.Children.Insert(0, b);
         }

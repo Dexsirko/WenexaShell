@@ -19,15 +19,22 @@ public sealed class ManagedWindow
     public bool LayeredByApp { get; set; }
     public bool BorderSet { get; set; }
     public bool? BorderFocused { get; set; }
+    public bool CaptionSet { get; set; }
+    /// <summary>Passee en flottante toute seule (trop grande pour sa tuile).</summary>
+    public bool AutoFloated { get; set; }
+    public DateTime ManagedAt { get; init; } = DateTime.UtcNow;
 
     public string Title => Native.WindowTitle(Handle);
 }
 
 public sealed class Workspace
 {
-    public Workspace(int id, string layout, double ratio) { Id = id; Layout = layout; Ratio = ratio; }
+    public Workspace(int id, string layout, double ratio, string? special = null) { Id = id; Layout = layout; Ratio = ratio; Special = special; }
 
     public int Id { get; }
+    /// <summary>Nom du bureau special (music, chat, term...) ; null pour un bureau normal.</summary>
+    public string? Special { get; }
+    public bool IsSpecial => Special != null;
     public List<ManagedWindow> Windows { get; } = [];
     public ManagedWindow? Focused { get; set; }
     public ManagedWindow? Fullscreen { get; set; }
@@ -35,7 +42,7 @@ public sealed class Workspace
     public string Layout { get; set; }
     public double Ratio { get; set; }
 
-    public bool IsVisible => Monitor?.Active == this;
+    public bool IsVisible => Monitor != null && (Monitor.Active == this || Monitor.Special == this);
     public IEnumerable<ManagedWindow> Tiled => Windows.Where(w => !w.Floating && !Native.IsIconic(w.Handle));
 }
 
@@ -48,6 +55,8 @@ public sealed class MonitorState
     /// <summary>Zone disponible pour les fenetres (sans la barre ni le cadre).</summary>
     public Native.RECT TileArea { get; set; }
     public Workspace? Active { get; set; }
+    /// <summary>Bureau special affiche par-dessus (ou null).</summary>
+    public Workspace? Special { get; set; }
     public bool FullscreenApp { get; set; }
 }
 
@@ -100,7 +109,18 @@ public static class WindowRules
     {
         "ShellExperienceHost", "StartMenuExperienceHost", "SearchHost", "SearchApp", "TextInputHost", "LockApp",
         "Widgets", "WidgetBoard", "ShellHost", "GameBar", "GameBarFTServer", "SnippingTool", "ScreenClippingHost",
-        "PeopleExperienceHost", "MotionWM", "caelestia-win",
+        "PeopleExperienceHost", "MotionWM", "caelestia-win", "caelestia-shell",
+    };
+
+    /// <summary>Fenetres qui deviennent invisibles ou noires si on les rend transparentes (UWP, WinUI).</summary>
+    public static readonly HashSet<string> NoAlphaClasses = new(StringComparer.OrdinalIgnoreCase)
+    {
+        "ApplicationFrameWindow", "WinUIDesktopWin32WindowClass", "Windows.UI.Core.CoreWindow", "Notepad",
+    };
+
+    public static readonly HashSet<string> NoAlphaProcesses = new(StringComparer.OrdinalIgnoreCase)
+    {
+        "ApplicationFrameHost", "SystemSettings", "Notepad", "mspaint", "Photos", "WindowsTerminal",
     };
 }
 

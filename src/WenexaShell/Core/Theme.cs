@@ -15,6 +15,7 @@ public sealed record Palette(
 /// <summary>Couleurs du shell : fixes (themes connus) ou tirees du fond d'ecran, facon Material You.</summary>
 public static class Theme
 {
+    public static bool Dark { get; private set; } = true;
     public static Palette Current { get; private set; } = Named("mocha", dark: true)!;
     public static event Action<Palette>? Changed;
 
@@ -23,10 +24,16 @@ public static class Theme
     public static void Apply(ShellConfig cfg)
     {
         bool dark = !cfg.Appearance.Mode.Equals("light", StringComparison.OrdinalIgnoreCase);
+        Dark = dark;
         Palette? p = null;
         if (cfg.Appearance.Scheme.Equals("dynamic", StringComparison.OrdinalIgnoreCase))
         {
-            try { p = FromWallpaper(Wallpaper.CurrentPath(), dark); }
+            try
+            {
+                // Wallpaper Engine : on prend l'apercu du fond anime
+                string? src = Services.WallpaperEngine.Active ? Services.WallpaperEngine.CurrentPreview() : null;
+                p = FromWallpaper(src ?? Wallpaper.CurrentPath(), dark);
+            }
             catch (Exception ex) { Log.Error("Couleurs du fond d'ecran", ex); }
         }
         p ??= Named(cfg.Appearance.Scheme, dark) ?? Named("mocha", dark)!;

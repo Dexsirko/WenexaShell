@@ -22,7 +22,10 @@ Une clé absente garde sa valeur par défaut.
 | `position` | `"left"` | `left`, `right`, `top`, `bottom` |
 | `size` | `44` | Épaisseur |
 | `workspaces` | `5` | Nombre de bureaux affichés (1 à 10) |
+| `workspaceStyle` | `"dots"` | `dots` (points) ou `numbers` (numéros) |
 | `showActiveWindow` | `true` | Titre de la fenêtre active |
+| `showFavorites` | `true` | Favoris dans la barre |
+| `showVisualizer` | `true` | Visualiseur audio pendant la lecture |
 | `clock24h` | `true` | Horloge sur 24 h |
 
 ## border
@@ -47,6 +50,8 @@ Une clé absente garde sa valeur par défaut.
 | `opacity.enabled` | `true` | Transparence des fenêtres |
 | `opacity.focused` / `opacity.unfocused` | `0.97` / `0.88` | Opacité de la fenêtre active / des autres |
 | `opacity.exclude` | lecteurs vidéo, OBS… | Fenêtres jamais transparentes |
+| `mouseBinds` | `true` | `Win` + clic gauche : déplacer, `Win` + clic droit : redimensionner, `Win` + molette : bureaux |
+| `specials` | music, chat, term, magic | Bureaux spéciaux : `rules` (fenêtres qui y vont d'office) et `exec` (lancé si le bureau est vide) |
 | `ignore` | `[]` | Fenêtres jamais gérées |
 | `float` | Calculatrice, Gestionnaire des tâches, boîtes de dialogue | Fenêtres laissées flottantes |
 
@@ -57,6 +62,27 @@ Les règles s'écrivent `"process:nom"`, `"class:Classe"` ou `"title:texte"` :
 "ignore": ["process:steamwebhelper"]
 ```
 
+Exemple de bureau spécial personnalisé :
+
+```json
+"specials": {
+  "notes": { "rules": ["process:Obsidian"], "exec": "obsidian://" }
+}
+```
+
+puis un raccourci : `"keybinds": { "Win+O": "special.toggle notes" }`.
+
+## integrations
+
+| Clé | Défaut | Description |
+|---|---|---|
+| `windowsAccent` | `false` | Couleur d'accent de Windows aux couleurs du thème (tes réglages sont sauvegardés et remis quand tu désactives) |
+| `titleBars` | `true` | Barres de titre colorées (Windows 11) |
+| `terminal` | `true` | Palette « Wenexa » du Terminal Windows |
+| `spotify` | `false` | Thème Spicetify « Wenexa » |
+| `discord` | `false` | Thème `wenexa.theme.css` pour Vencord, Equicord, BetterDiscord, Vesktop |
+| `wallpaperEngine` | `true` | Couleurs tirées du fond Wallpaper Engine quand il tourne |
+
 ## Autres sections
 
 | Clé | Défaut | Description |
@@ -66,7 +92,12 @@ Les règles s'écrivent `"process:nom"`, `"class:Classe"` ou `"title:texte"` :
 | `launcher.maxShown` | `7` | Nombre de résultats |
 | `launcher.wallpapersDir` | `""` | Dossier des fonds d'écran (vide = `Images\Wallpapers`) |
 | `launcher.hidden` | `[]` | Noms d'applis à cacher |
-| `dashboard.weatherLocation` | `""` | Ville pour la météo (via open-meteo.com) |
+| `launcher.favorites` | `[]` | Applis épinglées (identifiants), dans l'ordre |
+| `dashboard.weatherLocation` | `"auto"` | Ville pour la météo (open-meteo.com) ; `auto` = position approximative par l'adresse IP (ipwho.is) ; vide = pas de météo |
+| `dashboard.showVisualizer` | `true` | Visualiseur sous la musique |
+| `keybindPreset` | `"hyprland"` | `hyprland` ou `wenexa` |
 | `osd` | `true` | Indicateur de volume |
 | `apps.terminal` / `browser` / `explorer` / `editor` | `wt.exe`, défaut, `explorer.exe`, VS Code | Applis des raccourcis |
-| `keybinds` | `{}` | Voir [RACCOURCIS.md](RACCOURCIS.md) |
+| `keybinds` | `{}` | Remplacements du préréglage, voir [RACCOURCIS.md](RACCOURCIS.md) |
+
+Photo du tableau de bord : celle de ton compte Windows, ou `profile.png` placé à côté de `shell.json`.

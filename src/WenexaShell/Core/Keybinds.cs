@@ -61,8 +61,14 @@ public sealed class KeyboardHook : IDisposable
 
     private readonly Thread _thread;
     private uint _threadId;
-    private IntPtr _hook;
-    private Native.LowLevelKeyboardProc? _proc;
+    private IntPtr _hook, _mouseHook;
+    private Native.LowLevelKeyboardProc? _proc, _mouseProc;
+
+    /// <summary>Gestes souris facon Hyprland : (geste, x, y) avec geste = move, resize, drag, end, wheelup, wheeldown.</summary>
+    public Action<string, int, int>? Mouse { get; set; }
+    public volatile bool MouseBinds = true;
+    private int _dragButton; // 0 = rien, 1 = gauche, 2 = droit
+    private int _lastX, _lastY, _pending;
 
     private volatile Dictionary<Chord, string> _binds = new();
     private volatile string? _winTapAction;
@@ -98,13 +104,66 @@ public sealed class KeyboardHook : IDisposable
         _proc = Callback;
         _hook = Native.SetWindowsHookEx(Native.WH_KEYBOARD_LL, _proc, Native.GetModuleHandle(null), 0);
         if (_hook == IntPtr.Zero) { Log.Error($"Crochet clavier impossible ({Marshal.GetLastWin32Error()})"); return; }
+        _mouseProc = MouseCallback;
+        _mouseHook = Native.SetWindowsHookEx(Native.WH_MOUSE_LL, _mouseProc, Native.GetModuleHandle(null), 0);
         while (Native.GetMessage(out var msg, IntPtr.Zero, 0, 0) > 0)
         {
             Native.TranslateMessage(ref msg);
             Native.DispatchMessage(ref msg);
         }
         Native.UnhookWindowsHookEx(_hook);
+        if (_mouseHook != IntPtr.Zero) Native.UnhookWindowsHookEx(_mouseHook);
     }
+
+    private IntPtr MouseCallback(int code, IntPtr w, IntPtr l)
+    {
+        if (code < 0 || Mouse == null) return Native.CallNextHookEx(_mouseHook, code, w, l);
+        int msg = (int)w;
+        if (msg == Native.WM_MOUSEMOVE)
+        {
+            if (_dragButton != 0)
+            {
+                var mm = Marshal.PtrToStructure<Native.MSLLHOOKSTRUCT>(l);
+                _lastX = mm.pt.X; _lastY = mm.pt.Y;
+                // un seul deplacement en attente a la fois : l'interface ne prend jamais de retard
+                if (Interlocked.Exchange(ref _pending, 1) == 0)
+                    Mouse("drag", _lastX, _lastY);
+            }
+            return Native.CallNextHookEx(_mouseHook, code, w, l);
+        }
+        var m = Marshal.PtrToStructure<Native.MSLLHOOKSTRUCT>(l);
+        if ((m.flags & 1) != 0) return Native.CallNextHookEx(_mouseHook, code, w, l); // evenement injecte
+
+        if (_dragButton != 0 && ((msg == Native.WM_LBUTTONUP && _dragButton == 1) || (msg == Native.WM_RBUTTONUP && _dragButton == 2)))
+        {
+            _dragButton = 0;
+            Mouse("end", m.pt.X, m.pt.Y);
+            return new IntPtr(1);
+        }
+
+        bool win = _winDown && (Down(VK_LWIN) || Down(VK_RWIN));
+        if (!win || !MouseBinds) return Native.CallNextHookEx(_mouseHook, code, w, l);
+        switch (msg)
+        {
+            case Native.WM_LBUTTONDOWN:
+                _winUsed = true; _otherKey = true; _dragButton = 1;
+                Mouse("move", m.pt.X, m.pt.Y);
+                return new IntPtr(1);
+            case Native.WM_RBUTTONDOWN:
+                _winUsed = true; _otherKey = true; _dragButton = 2;
+                Mouse("resize", m.pt.X, m.pt.Y);
+                return new IntPtr(1);
+            case Native.WM_MOUSEWHEEL:
+                _winUsed = true; _otherKey = true;
+                Mouse((short)(m.mouseData >> 16) > 0 ? "wheelup" : "wheeldown", m.pt.X, m.pt.Y);
+                return new IntPtr(1);
+        }
+        return Native.CallNextHookEx(_mouseHook, code, w, l);
+    }
+
+    /// <summary>A appeler quand un deplacement a ete traite : autorise le suivant.</summary>
+    public void DragHandled() => Interlocked.Exchange(ref _pending, 0);
+    public (int X, int Y) LastPoint => (_lastX, _lastY);
 
     private static bool Down(int vk) => (Native.GetAsyncKeyState(vk) & 0x8000) != 0;
 

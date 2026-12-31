@@ -20,6 +20,9 @@ public sealed class WindowManager : IDisposable
     private IntPtr _dragging;
     private Native.RECT _dragStart;
     private uint _borderColor = 0x00F8B8CE; // COLORREF (BGR)
+    private uint _captionColor = Native.DWMWA_COLOR_DEFAULT, _textColor = Native.DWMWA_COLOR_DEFAULT;
+    private readonly Dictionary<string, Workspace> _specials = new(StringComparer.OrdinalIgnoreCase);
+    private readonly DispatcherTimer _sizeCheck;
 
     public List<Workspace> Workspaces { get; } = new();
     public List<MonitorState> Monitors { get; private set; } = new();
@@ -36,6 +39,8 @@ public sealed class WindowManager : IDisposable
         _callback = OnWinEvent;
         _retileTimer = new DispatcherTimer(DispatcherPriority.Render) { Interval = TimeSpan.FromMilliseconds(15) };
         _retileTimer.Tick += (_, _) => { _retileTimer.Stop(); RetileAll(); };
+        _sizeCheck = new DispatcherTimer { Interval = TimeSpan.FromMilliseconds(700) };
+        _sizeCheck.Tick += (_, _) => { _sizeCheck.Stop(); CheckSizes(); };
         for (int i = 1; i <= 10; i++) Workspaces.Add(new Workspace(i, cfg.WindowManager.Layout, cfg.WindowManager.SplitRatio));
         SetMonitors(monitors);
         ApplyConfig(cfg);
@@ -50,10 +55,15 @@ public sealed class WindowManager : IDisposable
         RequestRetile();
     }
 
-    public void SetBorderColor(System.Windows.Media.Color c)
+    private static uint ColorRef(System.Windows.Media.Color c) => (uint)(c.R | (c.G << 8) | (c.B << 16));
+
+    /// <summary>Couleurs du theme : bordure de la fenetre active et barres de titre.</summary>
+    public void SetPalette(Palette p)
     {
-        _borderColor = (uint)(c.R | (c.G << 8) | (c.B << 16));
-        foreach (var w in _windows.Values) { w.BorderFocused = null; Decorate(w); }
+        _borderColor = ColorRef(p.Primary);
+        _captionColor = ColorRef(p.Surface);
+        _textColor = ColorRef(p.OnSurface);
+        foreach (var w in _windows.Values) { w.BorderFocused = null; w.CaptionSet = false; Decorate(w); }
     }
 
     /// <summary>Met a jour les ecrans (au demarrage ou quand on branche/debranche un ecran).</summary>
@@ -72,7 +82,11 @@ public sealed class WindowManager : IDisposable
             used.Add(ws);
             monitors[i].Active = ws;
             ws.Monitor = monitors[i];
+            var sp = old.FirstOrDefault(o => o.Device == monitors[i].Device)?.Special;
+            if (sp != null) { monitors[i].Special = sp; sp.Monitor = monitors[i]; }
         }
+        foreach (var sp in _specials.Values)
+            if (sp.Monitor != null && !monitors.Contains(sp.Monitor)) { sp.Monitor = null; foreach (var w in sp.Windows) Hide(w); }
         foreach (var ws in Workspaces)
             if (!used.Contains(ws)) { ws.Monitor = null; foreach (var w in ws.Windows) Hide(w); }
         foreach (var ws in used) foreach (var w in ws.Windows) Show(w);
@@ -150,6 +164,14 @@ public sealed class WindowManager : IDisposable
                     break;
 
                 case Native.EVENT_OBJECT_NAMECHANGE:
+                    if (_windows.TryGetValue(h, out var named) && named.Workspace is { IsSpecial: false }
+                        && (DateTime.UtcNow - named.ManagedAt).TotalSeconds < 8 && SpecialFor(named.Process, named.ClassName, named.Title) is { } target)
+                    {
+                        // le titre definitif arrive parfois apres l'ouverture (Spotify, terminal...)
+                        Transfer(named, target);
+                        if (!target.IsVisible && CurrentMonitor() is { } cm) ShowSpecial(target, cm);
+                        RequestRetile();
+                    }
                     if (Focused?.Handle == h) Changed?.Invoke();
                     break;
             }
@@ -206,7 +228,8 @@ public sealed class WindowManager : IDisposable
         if (!IsManageable(h, out bool floating, out string process, out string cls, out string? path)) return false;
 
         var mon = MonitorOf(h);
-        var ws = mon?.Active ?? Workspaces[0];
+        var special = SpecialFor(process, cls, Native.WindowTitle(h));
+        var ws = special ?? mon?.Active ?? Workspaces[0];
         var w = new ManagedWindow { Handle = h, Process = process, ClassName = cls, ExePath = path, Floating = floating, Workspace = ws };
         int at = ws.Focused != null ? ws.Windows.IndexOf(ws.Focused) + 1 : ws.Windows.Count;
         ws.Windows.Insert(Math.Clamp(at, 0, ws.Windows.Count), w);
@@ -218,6 +241,11 @@ public sealed class WindowManager : IDisposable
             Native.DwmSetWindowAttribute(h, Native.DWMWA_WINDOW_CORNER_PREFERENCE, ref pref, 4);
         }
         if (!initial && Native.GetForegroundWindow() == h) { ws.Focused = w; Focused = w; }
+        if (special != null && !special.IsVisible)
+        {
+            if (initial || mon == null) Hide(w);
+            else ShowSpecial(special, CurrentMonitor() ?? mon);
+        }
         Decorate(w);
         if (!initial) { RequestRetile(); Changed?.Invoke(); }
         return true;
@@ -266,7 +294,10 @@ public sealed class WindowManager : IDisposable
     public void RetileAll()
     {
         foreach (var m in Monitors)
+        {
             if (m.Active != null) Layout(m.Active, m);
+            if (m.Special != null) Layout(m.Special, m);
+        }
     }
 
     private void Layout(Workspace ws, MonitorState mon)
@@ -276,10 +307,49 @@ public sealed class WindowManager : IDisposable
             Place(fs, mon.Bounds, animate: false, adjustFrame: false);
             return;
         }
-        var area = mon.TileArea.Deflate(_cfg.WindowManager.GapsOut);
+        var area = AreaFor(ws, mon);
         var tiles = ws.Tiled.ToList();
         var rects = Layouts.Compute(ws.Layout, area, tiles.Count, ws.Ratio, _cfg.WindowManager.GapsIn);
         for (int i = 0; i < tiles.Count; i++) Place(tiles[i], rects[i], animate: true, adjustFrame: true);
+        if (tiles.Count > 0) { _sizeCheck.Stop(); _sizeCheck.Start(); }
+    }
+
+    private Native.RECT AreaFor(Workspace ws, MonitorState mon)
+    {
+        var a = mon.TileArea.Deflate(_cfg.WindowManager.GapsOut);
+        if (!ws.IsSpecial) return a;
+        // bureau special : un peu plus petit, centre, par-dessus le bureau courant
+        int dx = a.Width / 12, dy = a.Height / 12;
+        return new Native.RECT(a.Left + dx, a.Top + dy, a.Right - dx, a.Bottom - dy);
+    }
+
+    /// <summary>
+    /// Certaines applis refusent d'etre plus petites qu'une taille minimale (Parametres, Store...) :
+    /// elles deborderaient de leur tuile, on les laisse donc flotter au centre.
+    /// </summary>
+    private void CheckSizes()
+    {
+        bool changed = false;
+        foreach (var m in Monitors)
+            foreach (var ws in new[] { m.Active, m.Special })
+            {
+                if (ws == null) continue;
+                foreach (var w in ws.Tiled.ToList())
+                {
+                    if (w.LastTarget is not { } t || _anim.IsAnimating(w.Handle) || !Native.IsWindow(w.Handle)) continue;
+                    var vr = Native.VisibleRect(w.Handle);
+                    if (vr.Width <= t.Width + 40 && vr.Height <= t.Height + 40) continue;
+                    w.Floating = true;
+                    w.AutoFloated = true;
+                    var a = AreaFor(ws, m);
+                    int cw = Math.Min(vr.Width, a.Width), ch = Math.Min(vr.Height, a.Height);
+                    int x = a.Left + (a.Width - cw) / 2, y = a.Top + (a.Height - ch) / 2;
+                    Place(w, new Native.RECT(x, y, x + cw, y + ch), animate: true, adjustFrame: true);
+                    Log.Info($"{w.Process} est trop grande pour sa tuile : elle flotte au centre");
+                    changed = true;
+                }
+            }
+        if (changed) RetileAll();
     }
 
     private void Place(ManagedWindow w, Native.RECT target, bool animate, bool adjustFrame)
@@ -311,7 +381,16 @@ public sealed class WindowManager : IDisposable
         if (w.Workspace != null)
         {
             w.Workspace.Focused = w;
-            if (!w.Workspace.IsVisible) GoTo(w.Workspace.Id, focus: w);
+            if (w.Workspace.IsSpecial)
+            {
+                if (!w.Workspace.IsVisible && CurrentMonitor() is { } cm) ShowSpecial(w.Workspace, cm);
+            }
+            else
+            {
+                if (!w.Workspace.IsVisible) GoTo(w.Workspace.Id, focus: w);
+                // cliquer sur une fenetre normale referme le bureau special de cet ecran
+                if (w.Workspace.Monitor is { Special: not null } m && _md == null) HideSpecial(m);
+            }
         }
         if (prev != null && prev != w) Decorate(prev);
         Decorate(w);
@@ -333,8 +412,19 @@ public sealed class WindowManager : IDisposable
             if (!w.BorderSet) { w.BorderSet = true; Remember(SafetyState.Current.Bordered, h); }
         }
 
+        if (_cfg.Integrations.TitleBars && !w.CaptionSet && _captionColor != Native.DWMWA_COLOR_DEFAULT)
+        {
+            uint cap = _captionColor, txt = _textColor;
+            Native.DwmSetWindowAttribute(h, Native.DWMWA_CAPTION_COLOR, ref cap, 4);
+            Native.DwmSetWindowAttribute(h, Native.DWMWA_TEXT_COLOR, ref txt, 4);
+            w.CaptionSet = true;
+            if (!w.BorderSet) { w.BorderSet = true; Remember(SafetyState.Current.Bordered, h); }
+        }
+        else if (!_cfg.Integrations.TitleBars && w.CaptionSet) ResetCaption(w);
+
         var op = _cfg.WindowManager.Opacity;
-        bool excluded = !op.Enabled || fullscreen || WindowRules.Matches(op.Exclude, w.Process, w.ClassName, "");
+        bool excluded = !op.Enabled || fullscreen || WindowRules.Matches(op.Exclude, w.Process, w.ClassName, "")
+                        || WindowRules.NoAlphaClasses.Contains(w.ClassName) || WindowRules.NoAlphaProcesses.Contains(w.Process);
         byte alpha = excluded ? (byte)255 : (byte)Math.Round(255 * (focused ? op.Focused : op.Unfocused));
         if (alpha == w.Alpha) return;
 
@@ -360,11 +450,20 @@ public sealed class WindowManager : IDisposable
         w.Alpha = alpha;
     }
 
+    private static void ResetCaption(ManagedWindow w)
+    {
+        uint d = Native.DWMWA_COLOR_DEFAULT;
+        Native.DwmSetWindowAttribute(w.Handle, Native.DWMWA_CAPTION_COLOR, ref d, 4);
+        Native.DwmSetWindowAttribute(w.Handle, Native.DWMWA_TEXT_COLOR, ref d, 4);
+        w.CaptionSet = false;
+    }
+
     private void Undecorate(ManagedWindow w)
     {
         var h = w.Handle;
         if (Native.IsWindow(h))
         {
+            if (w.CaptionSet) ResetCaption(w);
             if (w.WeMadeLayered)
             {
                 Native.SetLayeredWindowAttributes(h, 0, 255, Native.LWA_ALPHA);
@@ -426,6 +525,7 @@ public sealed class WindowManager : IDisposable
         var target = Workspaces[id - 1];
         var mon = target.Monitor ?? CurrentMonitor();
         if (mon == null) return;
+        if (mon.Special != null) HideSpecial(mon);
         if (mon.Active != target)
         {
             var old = mon.Active;
@@ -453,14 +553,7 @@ public sealed class WindowManager : IDisposable
         var w = Focused;
         if (w?.Workspace == null || id < 1 || id > Workspaces.Count || w.Workspace.Id == id) return;
         var from = w.Workspace;
-        var to = Workspaces[id - 1];
-        from.Windows.Remove(w);
-        if (from.Focused == w) from.Focused = from.Windows.LastOrDefault();
-        if (from.Fullscreen == w) from.Fullscreen = null;
-        to.Windows.Add(w);
-        to.Focused = w;
-        w.Workspace = to;
-        if (!to.IsVisible) Hide(w);
+        Transfer(w, Workspaces[id - 1]);
         if (follow) GoTo(id, focus: w);
         else
         {
@@ -613,9 +706,203 @@ public sealed class WindowManager : IDisposable
         Changed?.Invoke();
     }
 
+    // ------------------------------------------------------------------ bureaux speciaux
+
+    private Workspace Special(string name)
+    {
+        name = string.IsNullOrWhiteSpace(name) ? "magic" : name.Trim().ToLowerInvariant();
+        if (!_specials.TryGetValue(name, out var ws))
+            _specials[name] = ws = new Workspace(100 + _specials.Count, "dwindle", 0.5, name);
+        return ws;
+    }
+
+    private SpecialConfig? SpecialConfigOf(string name)
+        => _cfg.WindowManager.Specials.FirstOrDefault(kv => kv.Key.Equals(name, StringComparison.OrdinalIgnoreCase)).Value;
+
+    private Workspace? SpecialFor(string process, string cls, string title)
+    {
+        foreach (var (name, sc) in _cfg.WindowManager.Specials)
+            if (sc.Rules.Count > 0 && WindowRules.Matches(sc.Rules, process, cls, title)) return Special(name);
+        return null;
+    }
+
+    /// <summary>Deplace une fenetre vers un autre bureau (normal ou special).</summary>
+    private void Transfer(ManagedWindow w, Workspace to)
+    {
+        var from = w.Workspace;
+        if (from == to) return;
+        if (from != null)
+        {
+            from.Windows.Remove(w);
+            if (from.Focused == w) from.Focused = from.Windows.LastOrDefault();
+            if (from.Fullscreen == w) from.Fullscreen = null;
+        }
+        to.Windows.Add(w);
+        to.Focused = w;
+        w.Workspace = to;
+        if (to.IsVisible) Show(w); else Hide(w);
+    }
+
+    public string? ActiveSpecial => CurrentMonitor()?.Special?.Special;
+
+    public void ToggleSpecial(string name)
+    {
+        var mon = CurrentMonitor();
+        if (mon == null) return;
+        var sp = Special(name);
+        if (mon.Special == sp)
+        {
+            HideSpecial(mon);
+            FocusWindow(mon.Active?.Focused ?? mon.Active?.Windows.FirstOrDefault());
+        }
+        else
+        {
+            ShowSpecial(sp, mon);
+            if (sp.Windows.Count == 0 && SpecialConfigOf(sp.Special!) is { Exec.Length: > 0 } sc)
+                WenexaShell.Services.Launch.Run(sc.Exec);
+        }
+        Changed?.Invoke();
+    }
+
+    private void ShowSpecial(Workspace sp, MonitorState mon)
+    {
+        if (sp.Monitor != null && sp.Monitor != mon) HideSpecial(sp.Monitor);
+        if (mon.Special != null && mon.Special != sp) HideSpecial(mon);
+        mon.Special = sp;
+        sp.Monitor = mon;
+        foreach (var w in sp.Windows)
+        {
+            Show(w);
+            Native.SetWindowPos(w.Handle, Native.HWND_TOP, 0, 0, 0, 0, Native.SWP_NOMOVE | Native.SWP_NOSIZE | Native.SWP_NOACTIVATE);
+        }
+        Layout(sp, mon);
+        if ((sp.Focused ?? sp.Windows.FirstOrDefault()) is { } f) FocusWindow(f);
+        Changed?.Invoke();
+    }
+
+    private void HideSpecial(MonitorState mon)
+    {
+        var sp = mon.Special;
+        if (sp == null) return;
+        mon.Special = null;
+        sp.Monitor = null;
+        foreach (var w in sp.Windows) Hide(w);
+        Changed?.Invoke();
+    }
+
+    /// <summary>Envoie la fenetre active sur un bureau special (ou la ramene si elle y est deja).</summary>
+    public void MoveFocusedToSpecial(string name)
+    {
+        var w = Focused;
+        var mon = CurrentMonitor();
+        if (w?.Workspace == null || mon?.Active == null) return;
+        var sp = Special(name);
+        if (w.Workspace == sp) { Transfer(w, mon.Active); FocusWindow(w); }
+        else { Transfer(w, sp); if (!sp.IsVisible) FocusWindow(mon.Active.Focused); }
+        RequestRetile();
+        Changed?.Invoke();
+    }
+
+    // ------------------------------------------------------------------ souris facon Hyprland
+
+    private ManagedWindow? _md;
+    private bool _mdResize;
+    private Native.POINT _mdStart;
+    private Native.RECT _mdRect;
+    private double _mdRatio;
+
+    /// <summary>Win + clic : commence a deplacer (ou redimensionner) la fenetre sous la souris.</summary>
+    public void MouseBegin(int x, int y, bool resize)
+    {
+        var pt = new Native.POINT { X = x, Y = y };
+        var root = Native.GetAncestor(Native.WindowFromPoint(pt), Native.GA_ROOT);
+        if (!_windows.TryGetValue(root, out var w)) { _md = null; return; }
+        _md = w;
+        _mdResize = resize;
+        _mdStart = pt;
+        _anim.Cancel(w.Handle);
+        if (Native.IsZoomed(w.Handle)) Native.ShowWindow(w.Handle, Native.SW_RESTORE);
+        Native.GetWindowRect(w.Handle, out _mdRect);
+        _mdRatio = w.Workspace?.Ratio ?? 0.5;
+        FocusWindow(w);
+        Native.SetWindowPos(w.Handle, Native.HWND_TOP, 0, 0, 0, 0, Native.SWP_NOMOVE | Native.SWP_NOSIZE | Native.SWP_NOACTIVATE);
+    }
+
+    public void MouseDrag(int x, int y)
+    {
+        var w = _md;
+        if (w == null || !Native.IsWindow(w.Handle)) return;
+        int dx = x - _mdStart.X, dy = y - _mdStart.Y;
+        const uint f = Native.SWP_NOACTIVATE | Native.SWP_ASYNCWINDOWPOS | Native.SWP_NOZORDER;
+        if (!_mdResize)
+            Native.SetWindowPos(w.Handle, IntPtr.Zero, _mdRect.Left + dx, _mdRect.Top + dy, 0, 0, f | Native.SWP_NOSIZE);
+        else if (w.Floating || w.Workspace?.Monitor == null)
+            Native.SetWindowPos(w.Handle, IntPtr.Zero, 0, 0, Math.Max(240, _mdRect.Width + dx), Math.Max(140, _mdRect.Height + dy), f | Native.SWP_NOMOVE);
+        else
+        {
+            var ws = w.Workspace!;
+            var mon = ws.Monitor!;
+            var area = AreaFor(ws, mon);
+            var tiles = ws.Tiled.ToList();
+            double sign = tiles.IndexOf(w) == 0 ? 1 : -1;
+            double delta = area.Width >= area.Height ? dx / (double)area.Width : dy / (double)area.Height;
+            ws.Ratio = Math.Clamp(_mdRatio + sign * delta, 0.15, 0.85);
+            bool anim = _anim.Enabled;
+            _anim.Enabled = false;
+            Layout(ws, mon);
+            _anim.Enabled = anim;
+        }
+    }
+
+    public void MouseEnd(int x, int y)
+    {
+        var w = _md;
+        _md = null;
+        if (w?.Workspace == null) return;
+        if (!_mdResize && !w.Floating)
+        {
+            var targetMon = Monitors.FirstOrDefault(m => m.Bounds.Contains(x, y));
+            if (targetMon?.Active != null && targetMon != w.Workspace.Monitor && !w.Workspace.IsSpecial) Transfer(w, targetMon.Active);
+            else if (w.Workspace.Tiled.FirstOrDefault(o => o != w && o.LastTarget is { } r && r.Contains(x, y)) is { } other) Swap(w.Workspace, w, other);
+            w.LastTarget = null;
+        }
+        RequestRetile();
+        Changed?.Invoke();
+    }
+
+    // ------------------------------------------------------------------ divers
+
+    /// <summary>Centre la fenetre active (et la rend flottante), comme "centerwindow" de Hyprland.</summary>
+    public void CenterFocused()
+    {
+        var w = Focused;
+        if (w?.Workspace?.Monitor is not { } mon) return;
+        if (!w.Floating) { ToggleFloat(); return; }
+        var a = AreaFor(w.Workspace, mon);
+        var vr = Native.VisibleRect(w.Handle);
+        int cw = Math.Min(vr.Width, a.Width), ch = Math.Min(vr.Height, a.Height);
+        int x = a.Left + (a.Width - cw) / 2, y = a.Top + (a.Height - ch) / 2;
+        Place(w, new Native.RECT(x, y, x + cw, y + ch), animate: true, adjustFrame: true);
+    }
+
+    public IEnumerable<ManagedWindow> AllWindows => _windows.Values;
+
+    /// <summary>Affiche le bureau d'une fenetre et lui donne le focus (barre de favoris).</summary>
+    public void Activate(ManagedWindow w)
+    {
+        if (w.Workspace is { } ws && !ws.IsVisible)
+        {
+            if (ws.IsSpecial) { if (CurrentMonitor() is { } m) ShowSpecial(ws, m); }
+            else GoTo(ws.Id, focus: w);
+        }
+        if (Native.IsIconic(w.Handle)) Native.ShowWindow(w.Handle, Native.SW_RESTORE);
+        FocusWindow(w);
+    }
+
     /// <summary>Rend toutes les fenetres et retire les effets (quand on quitte).</summary>
     public void Dispose()
     {
+        _sizeCheck.Stop();
         foreach (var hk in _hooks) Native.UnhookWinEvent(hk);
         _hooks.Clear();
         foreach (var h in _hiddenByUs.ToList()) Native.ShowWindowAsync(h, Native.SW_SHOWNA);

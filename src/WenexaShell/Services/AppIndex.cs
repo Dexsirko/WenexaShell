@@ -67,6 +67,44 @@ public sealed class AppIndex
         try { File.WriteAllText(UsageFile, JsonSerializer.Serialize(_usage)); } catch { }
     }
 
+    public AppEntry? Find(string appId) => Apps.FirstOrDefault(a => a.AppId.Equals(appId, StringComparison.OrdinalIgnoreCase));
+
+    private static readonly Dictionary<string, Environment.SpecialFolder> KnownFolders = new(StringComparer.OrdinalIgnoreCase)
+    {
+        ["{6D809377-6AF0-444B-8957-A3773F02200E}"] = Environment.SpecialFolder.ProgramFiles,
+        ["{7C5A40EF-A0FB-4BFC-874A-C0F2E0B9FA8E}"] = Environment.SpecialFolder.ProgramFilesX86,
+        ["{F38BF404-1D43-42F2-9305-67DE0B28FC23}"] = Environment.SpecialFolder.Windows,
+        ["{1AC14E77-02E7-4E5D-B744-2EB1AE5198B7}"] = Environment.SpecialFolder.System,
+        ["{D65231B0-B2F1-4857-A4CE-A8E7C6EA7D27}"] = Environment.SpecialFolder.SystemX86,
+        ["{F1B32785-6FBA-4FCF-9D55-7B8E7F157091}"] = Environment.SpecialFolder.LocalApplicationData,
+        ["{3EB685DB-65F9-4CF6-A03A-E3EF65729F3D}"] = Environment.SpecialFolder.ApplicationData,
+    };
+
+    /// <summary>Chemin de l'exe d'une appli classique (les identifiants commencent parfois par un dossier connu {GUID}).</summary>
+    public static string? ExePath(string appId)
+    {
+        string id = appId;
+        if (id.StartsWith('{'))
+        {
+            int e = id.IndexOf('}');
+            if (e > 0 && KnownFolders.TryGetValue(id[..(e + 1)], out var sf) && id.Length > e + 2)
+                id = Path.Combine(Environment.GetFolderPath(sf), id[(e + 2)..]);
+        }
+        return id.EndsWith(".exe", StringComparison.OrdinalIgnoreCase) && File.Exists(id) ? id : null;
+    }
+
+    private static string Letters(string s) => new(s.ToLowerInvariant().Where(char.IsLetterOrDigit).ToArray());
+
+    /// <summary>Vrai si une fenetre (processus, exe) appartient a cette appli.</summary>
+    public static bool Matches(AppEntry app, string process, string? exe)
+    {
+        var path = ExePath(app.AppId);
+        if (path != null && exe != null) return path.Equals(exe, StringComparison.OrdinalIgnoreCase);
+        string p = Letters(process), n = Letters(app.Name);
+        if (p.Length < 3 || n.Length < 3) return false;
+        return n.Contains(p) || p.Contains(n);
+    }
+
     public IEnumerable<AppEntry> Search(string query, IEnumerable<string> hidden)
     {
         var hide = new HashSet<string>(hidden, StringComparer.OrdinalIgnoreCase);

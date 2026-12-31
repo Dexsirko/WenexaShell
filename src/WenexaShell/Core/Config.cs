@@ -59,6 +59,12 @@ public sealed class BarConfig
     public int Workspaces { get; set; } = 5;
     public bool ShowActiveWindow { get; set; } = true;
     public bool Clock24h { get; set; } = true;
+    /// <summary>dots (points) ou numbers (numeros).</summary>
+    public string WorkspaceStyle { get; set; } = "dots";
+    /// <summary>Applis favorites dans la barre (avec un point sous celles qui tournent).</summary>
+    public bool ShowFavorites { get; set; } = true;
+    /// <summary>Petit visualiseur audio quand de la musique joue.</summary>
+    public bool ShowVisualizer { get; set; } = true;
 }
 
 public sealed class BorderConfig
@@ -92,7 +98,43 @@ public sealed class WindowManagerConfig
     /// <summary>Fenetres jamais gerees. Formats : "process:nom", "class:Classe", "title:texte".</summary>
     public List<string> Ignore { get; set; } = [];
     /// <summary>Fenetres laissees flottantes.</summary>
-    public List<string> Float { get; set; } = ["title:Calculatrice", "title:Calculator", "process:Taskmgr", "class:#32770", "class:OperationStatusWindow"];
+    public List<string> Float { get; set; } = ["title:Calculatrice", "title:Calculator", "process:Taskmgr", "class:#32770", "class:OperationStatusWindow",
+        "title:Discord Updater", "title:Picture-in-Picture", "title:Incrustation vid\u00e9o"];
+    /// <summary>Win + clic gauche glisse une fenetre, Win + clic droit la redimensionne, Win + molette change de bureau.</summary>
+    public bool MouseBinds { get; set; } = true;
+    /// <summary>
+    /// Bureaux speciaux (comme les "special workspaces" de Hyprland) : ils s'affichent par-dessus le bureau courant.
+    /// rules : fenetres qui y vont toutes seules ; exec : commande lancee s'il est vide.
+    /// </summary>
+    public Dictionary<string, SpecialConfig> Specials { get; set; } = new(StringComparer.OrdinalIgnoreCase)
+    {
+        ["music"] = new() { Rules = ["process:Spotify"], Exec = "spotify:" },
+        ["chat"] = new() { Rules = ["process:Discord", "process:Vesktop"], Exec = "%LOCALAPPDATA%\\Discord\\Update.exe --processStart Discord.exe" },
+        ["term"] = new() { Rules = ["title:WenexaTerm"], Exec = "wt.exe -w wenexa-term --title WenexaTerm --suppressApplicationTitle" },
+        ["magic"] = new(),
+    };
+}
+
+public sealed class SpecialConfig
+{
+    public List<string> Rules { get; set; } = [];
+    public string Exec { get; set; } = "";
+}
+
+public sealed class IntegrationsConfig
+{
+    /// <summary>Couleur d'accent de Windows (menu Demarrer, barre des taches, Parametres, Explorateur) tiree du theme.</summary>
+    public bool WindowsAccent { get; set; } = false;
+    /// <summary>Barres de titre des fenetres aux couleurs du theme (Windows 11).</summary>
+    public bool TitleBars { get; set; } = true;
+    /// <summary>Palette "Wenexa" du Terminal Windows mise a jour avec le theme.</summary>
+    public bool Terminal { get; set; } = true;
+    /// <summary>Theme Spicetify "Wenexa" pour Spotify.</summary>
+    public bool Spotify { get; set; } = false;
+    /// <summary>Theme CSS pour Vencord / BetterDiscord / Vesktop.</summary>
+    public bool Discord { get; set; } = false;
+    /// <summary>Couleurs tirees du fond anime de Wallpaper Engine quand il tourne.</summary>
+    public bool WallpaperEngine { get; set; } = true;
 }
 
 public sealed class LauncherConfig
@@ -101,12 +143,15 @@ public sealed class LauncherConfig
     public int MaxShown { get; set; } = 7;
     public string WallpapersDir { get; set; } = "";
     public List<string> Hidden { get; set; } = [];
+    /// <summary>Applis epinglees (identifiants du menu Demarrer). Ctrl+P dans le lanceur pour epingler.</summary>
+    public List<string> Favorites { get; set; } = [];
 }
 
 public sealed class DashboardConfig
 {
-    /// <summary>Ville pour la meteo (vide = pas de meteo).</summary>
-    public string WeatherLocation { get; set; } = "";
+    /// <summary>Ville pour la meteo ; "auto" = position approximative d'apres l'adresse IP ; vide = pas de meteo.</summary>
+    public string WeatherLocation { get; set; } = "auto";
+    public bool ShowVisualizer { get; set; } = true;
     public bool ShowMedia { get; set; } = true;
     public bool ShowPerformance { get; set; } = true;
 }
@@ -133,6 +178,9 @@ public sealed class ShellConfig
     public DashboardConfig Dashboard { get; set; } = new();
     public bool Osd { get; set; } = true;
     public AppsConfig Apps { get; set; } = new();
+    public IntegrationsConfig Integrations { get; set; } = new();
+    /// <summary>hyprland (raccourcis par defaut de Hyprland) ou wenexa (facon Caelestia).</summary>
+    public string KeybindPreset { get; set; } = "hyprland";
     /// <summary>Raccourcis ajoutes ou remplaces. Une valeur vide desactive le raccourci.</summary>
     public Dictionary<string, string> Keybinds { get; set; } = new();
 
@@ -148,13 +196,14 @@ public sealed class ShellConfig
         Encoder = System.Text.Encodings.Web.JavaScriptEncoder.UnsafeRelaxedJsonEscaping,
     };
 
-    public static Dictionary<string, string> DefaultKeybinds()
+    public static readonly string[] Presets = ["hyprland", "wenexa"];
+
+    public static Dictionary<string, string> DefaultKeybinds(string preset = "hyprland")
     {
         var k = new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase)
         {
-            ["Win+Q"] = "window.close",
+            // communs aux deux prereglages
             ["Win+F"] = "window.fullscreen",
-            ["Win+Alt+Space"] = "window.float",
             ["Win+Left"] = "window.focus left",
             ["Win+Right"] = "window.focus right",
             ["Win+Up"] = "window.focus up",
@@ -163,17 +212,16 @@ public sealed class ShellConfig
             ["Win+Shift+Right"] = "window.move right",
             ["Win+Shift+Up"] = "window.move up",
             ["Win+Shift+Down"] = "window.move down",
-            ["Win+Alt+Left"] = "layout.ratio -0.05",
-            ["Win+Alt+Right"] = "layout.ratio +0.05",
-            ["Win+Shift+Space"] = "layout.toggle",
             ["Win+Ctrl+Left"] = "workspace.prev",
             ["Win+Ctrl+Right"] = "workspace.next",
-            ["Win+T"] = "app terminal",
-            ["Win+W"] = "app browser",
-            ["Win+E"] = "app explorer",
-            ["Win+C"] = "app editor",
+            ["Win+J"] = "layout.toggle",
+            ["Win+S"] = "special.toggle magic",
+            ["Win+Ctrl+S"] = "window.toSpecial magic", // Win+Maj+S reste la capture d'ecran de Windows
+            ["Win+Oem3"] = "special.toggle term",
+            ["Win+Oem7"] = "special.toggle term",
             ["Win+N"] = "dashboard.toggle",
             ["Win+Escape"] = "session.toggle",
+            ["Win+Alt+S"] = "settings.open",
             ["Win+Shift+M"] = "volume mute",
             ["Ctrl+Win+Space"] = "media playpause",
             ["Ctrl+Win+OemPlus"] = "media next",
@@ -181,12 +229,50 @@ public sealed class ShellConfig
             ["Ctrl+Win+Alt+R"] = "shell.reload",
             ["Ctrl+Win+Shift+R"] = "shell.quit",
         };
-        for (int i = 1; i <= 10; i++)
+        if (preset.Equals("wenexa", StringComparison.OrdinalIgnoreCase))
         {
-            string key = (i % 10).ToString();
-            k[$"Win+{key}"] = $"workspace.go {i}";
-            k[$"Win+Alt+{key}"] = $"window.toWorkspace {i}";
-            k[$"Win+Shift+{key}"] = $"window.toWorkspaceSilent {i}";
+            // facon Caelestia
+            k["Win+Q"] = "window.close";
+            k["Win+T"] = "app terminal";
+            k["Win+W"] = "app browser";
+            k["Win+E"] = "app explorer";
+            k["Win+C"] = "app editor";
+            k["Win+Alt+Space"] = "window.float";
+            k["Win+Alt+Left"] = "layout.ratio -0.05";
+            k["Win+Alt+Right"] = "layout.ratio +0.05";
+            k["Win+Shift+Space"] = "layout.toggle";
+            k["Win+M"] = "special.toggle music";
+            k["Win+D"] = "special.toggle chat";
+            for (int i = 1; i <= 10; i++)
+            {
+                string key = (i % 10).ToString();
+                k[$"Win+{key}"] = $"workspace.go {i}";
+                k[$"Win+Alt+{key}"] = $"window.toWorkspace {i}";
+                k[$"Win+Shift+{key}"] = $"window.toWorkspaceSilent {i}";
+            }
+        }
+        else
+        {
+            // raccourcis par defaut de Hyprland (hyprland.conf)
+            k["Win+Q"] = "app terminal";
+            k["Win+Return"] = "app terminal";
+            k["Win+C"] = "window.close";
+            k["Win+M"] = "special.toggle music";
+            k["Win+D"] = "special.toggle chat";
+            k["Win+E"] = "app explorer";
+            k["Win+B"] = "app browser";
+            k["Win+V"] = "window.float";
+            k["Win+R"] = "launcher.toggle";
+            k["Win+P"] = "window.center";
+            k["Win+Ctrl+Up"] = "layout.ratio +0.05";
+            k["Win+Ctrl+Down"] = "layout.ratio -0.05";
+            for (int i = 1; i <= 10; i++)
+            {
+                string key = (i % 10).ToString();
+                k[$"Win+{key}"] = $"workspace.go {i}";
+                k[$"Win+Shift+{key}"] = $"window.toWorkspace {i}";
+                k[$"Win+Alt+{key}"] = $"window.toWorkspaceSilent {i}";
+            }
         }
         return k;
     }
@@ -214,7 +300,7 @@ public sealed class ShellConfig
             cfg.LoadError = ex.Message;
         }
 
-        var binds = DefaultKeybinds();
+        var binds = DefaultKeybinds(cfg.KeybindPreset);
         foreach (var (key, action) in cfg.Keybinds)
         {
             if (string.IsNullOrWhiteSpace(action)) binds.Remove(key);

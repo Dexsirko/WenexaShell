@@ -52,6 +52,20 @@ public class ShellWindow : Window
     public void RaiseTop() => Native.SetWindowPos(Handle, Native.HWND_TOPMOST, 0, 0, 0, 0, Native.SWP_NOMOVE | Native.SWP_NOSIZE | Native.SWP_NOACTIVATE);
 }
 
+/// <summary>
+/// Bord arrondi en pilule : le rayon vaut toujours la moitie du plus petit cote.
+/// (Un CornerRadius trop grand donne des ovales en WPF, d'ou ce controle.)
+/// </summary>
+public class Pill : Border
+{
+    protected override void OnRenderSizeChanged(SizeChangedInfo info)
+    {
+        base.OnRenderSizeChanged(info);
+        double r = Math.Max(0, Math.Min(ActualWidth, ActualHeight) / 2);
+        if (Math.Abs(CornerRadius.TopLeft - r) > 0.1) CornerRadius = new CornerRadius(r);
+    }
+}
+
 /// <summary>Petites briques d'interface reutilisees partout.</summary>
 public static class Kit
 {

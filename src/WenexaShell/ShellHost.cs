@@ -29,6 +29,10 @@ public sealed class ShellHost : IDisposable
     private DashboardWindow? _dashboard;
     private SessionWindow? _session;
     private OsdWindow? _osd;
+    private SettingsWindow? _settings;
+    private AudioPopup? _audioPopup;
+    private List<(string Process, string? Exe)>? _running;
+    private DateTime _runningAt;
     private KeyboardHook? _keys;
     private System.Windows.Forms.NotifyIcon? _tray;
     private readonly DispatcherTimer _poll = new() { Interval = TimeSpan.FromSeconds(1) };
@@ -63,13 +67,17 @@ public sealed class ShellHost : IDisposable
             Wm = new WindowManager(cfg, _monitors.ToList());
             Wm.Changed += () => { foreach (var c in _chrome.Values) c.Bar?.UpdateWorkspaces(); };
             Wm.FullscreenChanged += _ => CheckFullscreen();
-            Wm.SetBorderColor(Theme.Current.Primary);
+            Wm.SetPalette(Theme.Current);
             Wm.Start();
         }
-        Theme.Changed += p => Wm?.SetBorderColor(p.Primary);
+        Theme.Changed += p => Wm?.SetPalette(p);
+        ThemeSync.Start();
+        WallpaperEngine.ConfigChanged(); // memorise l'etat de depart
 
         _keys = new KeyboardHook(cmd => Application.Current.Dispatcher.BeginInvoke(() => Command(cmd)));
         _keys.SetBinds(cfg.EffectiveKeybinds, cfg.Launcher.WinKeyOpens ? "launcher.toggle" : null);
+        _keys.MouseBinds = cfg.WindowManager.MouseBinds && cfg.WindowManager.Enabled;
+        _keys.Mouse = OnMouse;
         _keys.Start();
 
         _poll.Tick += (_, _) => Poll();
@@ -156,6 +164,50 @@ public sealed class ShellHost : IDisposable
         _lastMinute = minute;
         Taskbar.Maintain();
         CheckFullscreen();
+        // Wallpaper Engine : un nouveau fond animé change les couleurs (thème dynamique)
+        if (App.Config.Integrations.WallpaperEngine && WallpaperEngine.ConfigChanged()
+            && App.Config.Appearance.Scheme.Equals("dynamic", StringComparison.OrdinalIgnoreCase))
+            Application.Current.Dispatcher.BeginInvoke(() => Theme.Apply(App.Config), DispatcherPriority.Background);
+    }
+
+    /// <summary>Gestes Win + souris (appeles depuis le crochet, ramenes sur le fil de l'interface).</summary>
+    private void OnMouse(string kind, int x, int y)
+    {
+        Application.Current.Dispatcher.BeginInvoke(() =>
+        {
+            if (Wm == null || _keys == null) return;
+            switch (kind)
+            {
+                case "move": Wm.MouseBegin(x, y, resize: false); break;
+                case "resize": Wm.MouseBegin(x, y, resize: true); break;
+                case "drag":
+                    var (lx, ly) = _keys.LastPoint;
+                    _keys.DragHandled();
+                    Wm.MouseDrag(lx, ly);
+                    break;
+                case "end": Wm.MouseEnd(x, y); break;
+                case "wheelup": Wm.Cycle(-1); break;
+                case "wheeldown": Wm.Cycle(1); break;
+            }
+        }, DispatcherPriority.Input);
+    }
+
+    /// <summary>Fenetres ouvertes (processus, exe), pour les points sous les favoris. Garde le resultat une seconde.</summary>
+    public List<(string Process, string? Exe)> RunningWindows()
+    {
+        if (_running != null && (DateTime.UtcNow - _runningAt).TotalMilliseconds < 900) return _running;
+        if (Wm != null) _running = Wm.AllWindows.Select(w => (w.Process, w.ExePath)).ToList();
+        else
+        {
+            _running = new();
+            foreach (var p in Process.GetProcesses())
+            {
+                try { if (p.MainWindowHandle != IntPtr.Zero) _running.Add((p.ProcessName, null)); } catch { }
+                finally { p.Dispose(); }
+            }
+        }
+        _runningAt = DateTime.UtcNow;
+        return _running;
     }
 
     /// <summary>Cache la barre et le cadre quand un jeu ou une vidéo est en plein écran.</summary>
@@ -226,19 +278,41 @@ public sealed class ShellHost : IDisposable
         BuildChrome();
         if (Wm != null) { Wm.SetMonitors(_monitors.ToList()); Wm.ApplyConfig(cfg); }
         _keys?.SetBinds(cfg.EffectiveKeybinds, cfg.Launcher.WinKeyOpens ? "launcher.toggle" : null);
+        if (_keys != null) _keys.MouseBinds = cfg.WindowManager.MouseBinds && cfg.WindowManager.Enabled;
+        if (old.Integrations.WindowsAccent && !cfg.Integrations.WindowsAccent) ThemeSync.RestoreWindows();
+        ThemeSync.Run(force: true);
+        _settings?.Refresh();
         Log.Info("Configuration rechargee");
     }
 
-    /// <summary>Change une valeur dans shell.json en gardant le reste du fichier.</summary>
-    private static void SetConfigValue(string section, string key, string value)
+    private static void SetConfigValue(string section, string key, string value) => SetConfig(($"{section}.{key}", value));
+
+    /// <summary>
+    /// Change des valeurs dans shell.json (chemins pointes, ex. "windowManager.opacity.enabled") en gardant le reste du fichier.
+    /// Le rechargement automatique applique ensuite le changement.
+    /// </summary>
+    public static void SetConfig(params (string Path, JsonNode? Value)[] values)
     {
         try
         {
+            Directory.CreateDirectory(Paths.ConfigDir);
             JsonObject root = File.Exists(Paths.ConfigFile)
                 ? JsonNode.Parse(File.ReadAllText(Paths.ConfigFile), documentOptions: new System.Text.Json.JsonDocumentOptions { CommentHandling = System.Text.Json.JsonCommentHandling.Skip, AllowTrailingCommas = true })?.AsObject() ?? new JsonObject()
                 : new JsonObject();
-            if (root[section] is not JsonObject sec) { sec = new JsonObject(); root[section] = sec; }
-            sec[key] = value;
+            foreach (var (path, value) in values)
+            {
+                var keys = path.Split('.');
+                JsonObject node = root;
+                foreach (var k in keys[..^1])
+                {
+                    var existing = node.FirstOrDefault(p => p.Key.Equals(k, StringComparison.OrdinalIgnoreCase));
+                    if (existing.Value is JsonObject o) node = o;
+                    else { if (existing.Key != null) node.Remove(existing.Key); var n = new JsonObject(); node[k] = n; node = n; }
+                }
+                var last = node.FirstOrDefault(p => p.Key.Equals(keys[^1], StringComparison.OrdinalIgnoreCase)).Key;
+                if (last != null) node.Remove(last);
+                node[keys[^1]] = value?.DeepClone();
+            }
             File.WriteAllText(Paths.ConfigFile, root.ToJsonString(ShellConfig.Json));
         }
         catch (Exception ex) { Log.Error("Ecriture de shell.json", ex); }
@@ -299,7 +373,26 @@ public sealed class ShellHost : IDisposable
                     break;
                 case "scheme.set": SetConfigValue("appearance", "scheme", arg); break;
                 case "scheme.mode": SetConfigValue("appearance", "mode", arg); break;
-                case "config.open": Launch.Run($"notepad.exe \"{Paths.ConfigFile}\""); break;
+                case "config.open": OpenConfig(); break;
+                case "settings.open": OpenSettings(arg); break;
+
+                case "special.toggle": Wm?.ToggleSpecial(arg.Length > 0 ? arg : "magic"); break;
+                case "window.tospecial": Wm?.MoveFocusedToSpecial(arg.Length > 0 ? arg : "magic"); break;
+                case "window.center": Wm?.CenterFocused(); break;
+
+                case "favorite.toggle": ToggleFavorite(arg); break;
+                case "favorite.open": OpenFavorite(arg); break;
+                case "favorite.new": Launch.AppId(arg); break;
+
+                case "awake.toggle":
+                    KeepAwake.Toggle();
+                    Notify(KeepAwake.On ? "Rester éveillé" : "Veille normale", KeepAwake.On ? "Le PC ne se mettra pas en veille." : "Le PC peut de nouveau se mettre en veille.");
+                    break;
+                case "audio.popup": OpenAudioPopup(); break;
+                case "wallpaper.engine":
+                    if (!WallpaperEngine.Apply(arg)) Notify("Wallpaper Engine", "Impossible d'appliquer ce fond (Wallpaper Engine est-il lancé ?).");
+                    break;
+                case "terminal.setup": TerminalSetup(arg); break;
 
                 case "shell.reload": Restart(); break;
                 case "shell.quit": Application.Current.Shutdown(); break;
@@ -315,10 +408,98 @@ public sealed class ShellHost : IDisposable
         catch (Exception ex) { Log.Error($"Commande {line}", ex); }
     }
 
+    private void OpenSettings(string page)
+    {
+        CloseOthers(null);
+        if (_settings == null || !_settings.IsLoaded)
+        {
+            _settings = new SettingsWindow(this);
+            _settings.Closed += (_, _) => _settings = null;
+            _settings.Show();
+        }
+        if (page.Length > 0) _settings.Show(page);
+        if (_settings.WindowState == WindowState.Minimized) _settings.WindowState = WindowState.Normal;
+        _settings.Activate();
+        Native.ForceForeground(new System.Windows.Interop.WindowInteropHelper(_settings).Handle);
+    }
+
+    /// <summary>Ouvre shell.json avec VS Code s'il est installe, sinon le Bloc-notes.</summary>
+    private static void OpenConfig()
+    {
+        var code = new[]
+        {
+            Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), @"Programs\Microsoft VS Code\Code.exe"),
+            Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.ProgramFiles), @"Microsoft VS Code\Code.exe"),
+        }.FirstOrDefault(File.Exists);
+        Launch.Run(code != null ? $"\"{code}\" \"{Paths.ConfigFile}\"" : $"notepad.exe \"{Paths.ConfigFile}\"");
+    }
+
+    private void ToggleFavorite(string appId)
+    {
+        if (appId.Length == 0) return;
+        var list = App.Config.Launcher.Favorites.ToList();
+        bool had = list.RemoveAll(x => x.Equals(appId, StringComparison.OrdinalIgnoreCase)) > 0;
+        if (!had) list.Add(appId);
+        App.Config.Launcher.Favorites = list; // tout de suite, sans attendre le rechargement
+        SetConfig(("launcher.favorites", new JsonArray(list.Select(x => (JsonNode?)JsonValue.Create(x)).ToArray())));
+        foreach (var (_, bar) in _chrome.Values) bar?.BuildFavorites();
+        var name = Apps.Find(appId)?.Name ?? appId;
+        Notify(had ? "Favori retiré" : "Favori ajouté", name);
+    }
+
+    /// <summary>Favori : retrouve une fenetre deja ouverte de l'appli (la suivante a chaque clic), sinon la lance.</summary>
+    private void OpenFavorite(string appId)
+    {
+        var app = Apps.Find(appId);
+        if (app == null) { Launch.AppId(appId); return; }
+        if (Wm != null)
+        {
+            var wins = Wm.AllWindows.Where(w => AppIndex.Matches(app, w.Process, w.ExePath)).OrderBy(w => w.Handle.ToInt64()).ToList();
+            if (wins.Count > 0)
+            {
+                int i = Wm.Focused != null ? wins.IndexOf(Wm.Focused) : -1;
+                Wm.Activate(wins[(i + 1) % wins.Count]);
+                return;
+            }
+        }
+        Apps.Used(app);
+        Launch.AppId(app.AppId);
+    }
+
+    private void OpenAudioPopup()
+    {
+        var mon = CurrentMonitor();
+        if (!_chrome.TryGetValue(mon.Device, out var c) || c.Bar == null) { Launch.Run("ms-settings:sound"); return; }
+        _audioPopup ??= new AudioPopup(this);
+        if (_audioPopup.IsOpen) { _audioPopup.Close2(); return; }
+        var anchor = c.Bar.VolumeButtonScreen ?? new Point(c.Bar.BarRect.Left, c.Bar.BarRect.Top);
+        _audioPopup.OpenNear(c.Bar.BarRect, anchor, App.Config.Bar.Position.ToLowerInvariant(), mon.Scale);
+    }
+
+    /// <summary>Lance le script du terminal Wenexa (embarque dans le programme) dans une fenetre PowerShell visible.</summary>
+    private void TerminalSetup(string arg)
+    {
+        try
+        {
+            using var res = typeof(ShellHost).Assembly.GetManifestResourceStream("WenexaShell.terminal.ps1");
+            if (res == null) { Notify("Terminal", "Script introuvable dans le programme."); return; }
+            Directory.CreateDirectory(Paths.DataDir);
+            var path = Path.Combine(Paths.DataDir, "terminal.ps1");
+            using (var f = File.Create(path)) res.CopyTo(f);
+            var p = Theme.Current;
+            string Hex(System.Windows.Media.Color col) => $"#{col.R:X2}{col.G:X2}{col.B:X2}";
+            string colors = $"-Primary {Hex(p.Primary)} -Secondary {Hex(p.Secondary)} -Tertiary {Hex(p.Tertiary)} -Surface {Hex(p.Surface)} -OnSurface {Hex(p.OnSurface)} -ErrorColor {Hex(p.Error)}";
+            string mode = arg.Equals("uninstall", StringComparison.OrdinalIgnoreCase) ? "-Uninstall" : "";
+            Process.Start(new ProcessStartInfo("powershell.exe", $"-NoProfile -ExecutionPolicy Bypass -NoExit -File \"{path}\" {mode} {colors}") { UseShellExecute = true });
+        }
+        catch (Exception ex) { Log.Error("Terminal Wenexa", ex); }
+    }
+
     private void CloseOthers(PanelWindow? keep)
     {
         foreach (var p in new PanelWindow?[] { _launcher, _dashboard, _session })
             if (p != null && p != keep && p.IsOpen) p.Close(animated: false);
+        if (keep != null) _audioPopup?.Close2();
     }
 
     private static void CloseForeground()
@@ -354,7 +535,8 @@ public sealed class ShellHost : IDisposable
             Item("Lanceur", "launcher.toggle");
             Item("Tableau de bord", "dashboard.toggle");
             menu.Items.Add(new System.Windows.Forms.ToolStripSeparator());
-            Item("Ouvrir la configuration", "config.open");
+            Item("Paramètres", "settings.open");
+            Item("Ouvrir shell.json", "config.open");
             Item("Recharger", "shell.reload");
             Item("Rendre toutes les fenêtres", "shell.recover");
             menu.Items.Add(new System.Windows.Forms.ToolStripSeparator());
@@ -423,6 +605,7 @@ public sealed class ShellHost : IDisposable
         Step("barres", () => { foreach (var (_, bar) in _chrome.Values) bar?.RemoveAppBar(); });
         Step("barre des taches", Taskbar.Restore);
         Step("audio", () => Audio?.Dispose());
+        Step("eveil", () => KeepAwake.Set(false));
         Step("icone", () => { if (_tray != null) { _tray.Visible = false; _tray.Dispose(); } });
         Step("config", () => _watcher?.Dispose());
         Step("etat", SafetyState.Clear);

@@ -107,6 +107,8 @@ public sealed class SafetyState
             if (!Native.IsWindow(hwnd)) continue;
             uint c = Native.DWMWA_COLOR_DEFAULT;
             Native.DwmSetWindowAttribute(hwnd, Native.DWMWA_BORDER_COLOR, ref c, 4);
+            Native.DwmSetWindowAttribute(hwnd, Native.DWMWA_CAPTION_COLOR, ref c, 4);
+            Native.DwmSetWindowAttribute(hwnd, Native.DWMWA_TEXT_COLOR, ref c, 4);
         }
         Services.Taskbar.RestoreFrom(s);
         foreach (var wa in s.WorkAreasBefore)

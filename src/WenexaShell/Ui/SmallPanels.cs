@@ -14,7 +14,7 @@ public sealed class SessionWindow : PanelWindow
     private readonly ShellHost _host;
     private readonly List<Button> _buttons = new();
 
-    protected override Size PanelSize => new(104, 460);
+    protected override Size PanelSize => new(104, 630);
 
     public SessionWindow(ShellHost host) : base("right")
     {
@@ -29,6 +29,8 @@ public sealed class SessionWindow : PanelWindow
             _buttons.Add(b);
             stack.Children.Add(b);
         }
+        Add(Icons.Coffee, "Rester éveillé (activer / arrêter)", "awake.toggle", "Tertiary");
+        Add(Icons.Tune, "Paramètres de WenexaShell", "settings.open", "Primary");
         Add(Icons.Lock, "Verrouiller", "power lock", "OnSurface");
         Add(Icons.Sleep, "Mettre en veille", "power sleep", "OnSurface");
         Add(Icons.Logout, "Se déconnecter", "power logout", "OnSurface");
@@ -46,7 +48,7 @@ public sealed class SessionWindow : PanelWindow
         else if (e.Key == Key.Up) { _buttons[(i - 1 + _buttons.Count) % _buttons.Count].Focus(); e.Handled = true; }
     }
 
-    protected override void OnOpened() => _buttons[0].Focus();
+    protected override void OnOpened() => _buttons[2].Focus();
 }
 
 /// <summary>Indicateur de volume sur le bord droit (s'affiche puis disparaît seul).</summary>

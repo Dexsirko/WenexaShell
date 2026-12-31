@@ -34,8 +34,9 @@ public sealed class DashboardWindow : PanelWindow
     private readonly TextBlock _cpuText = Kit.Text("", 12, "OnSurfaceVariant"), _ramText = Kit.Text("", 12, "OnSurfaceVariant"),
         _diskText = Kit.Text("", 12, "OnSurfaceVariant"), _netText = Kit.Text("", 12, "OnSurfaceVariant");
     private int _calOffset;
+    private readonly Visualizer _viz = new(24) { Height = 34, Margin = new Thickness(0, 12, 0, 0) };
 
-    protected override Size PanelSize => new(940, 470);
+    protected override Size PanelSize => new(940, 510);
 
     public DashboardWindow(ShellHost host) : base("top")
     {
@@ -60,8 +61,15 @@ public sealed class DashboardWindow : PanelWindow
         grid.RowDefinitions.Add(new RowDefinition { Height = new GridLength(1, GridUnitType.Star) });
 
         // profil
-        var avatar = new Border { Width = 64, Height = 64, CornerRadius = new CornerRadius(32), Child = Kit.Icon(Icons.Person, 38, "OnPrimaryContainer") };
+        var avatar = new Border { Width = 64, Height = 64, CornerRadius = new CornerRadius(32), Cursor = System.Windows.Input.Cursors.Hand, ToolTip = "Paramètres de WenexaShell" };
         avatar.SetResourceReference(Border.BackgroundProperty, "PrimaryContainer");
+        if (ProfilePicture() is { } pic)
+        {
+            avatar.Child = new Image { Source = pic, Stretch = Stretch.UniformToFill };
+            avatar.Clip = new EllipseGeometry(new Point(32, 32), 32, 32);
+        }
+        else avatar.Child = Kit.Icon(Icons.Person, 38, "OnPrimaryContainer");
+        avatar.MouseLeftButtonUp += (_, _) => { Close(animated: false); _host.Command("settings.open"); };
         var who = new StackPanel { VerticalAlignment = VerticalAlignment.Center, Margin = new Thickness(14, 0, 0, 0) };
         who.Children.Add(Kit.Text(Environment.UserName, 18, "OnSurface", FontWeights.Medium));
         who.Children.Add(Kit.Text(Environment.MachineName, 12, "OnSurfaceVariant"));
@@ -127,6 +135,7 @@ public sealed class DashboardWindow : PanelWindow
         media.Children.Add(top);
         media.Children.Add(_mProgress);
         media.Children.Add(controls);
+        media.Children.Add(_viz);
         Place(grid, Kit.Card(media), 1, 1);
 
         // performances
@@ -165,13 +174,39 @@ public sealed class DashboardWindow : PanelWindow
     {
         _calOffset = 0;
         UpdateCalendar();
-        UpdateMedia();
         Tick();
         _ = UpdateWeatherAsync();
     }
 
-    protected override void OnOpened() => _timer.Start();
-    protected override void OnClosing() => _timer.Stop();
+    protected override void OnOpened() { _timer.Start(); UpdateMedia(); }
+    protected override void OnClosing() { _timer.Stop(); _viz.Stop(); }
+
+    /// <summary>profile.png a cote de la configuration, sinon la photo du compte Windows.</summary>
+    private static ImageSource? ProfilePicture()
+    {
+        try
+        {
+            var custom = System.IO.Path.Combine(Paths.ConfigDir, "profile.png");
+            string? path = System.IO.File.Exists(custom) ? custom : null;
+            if (path == null)
+            {
+                var sid = System.Security.Principal.WindowsIdentity.GetCurrent().User?.Value;
+                using var key = Microsoft.Win32.Registry.LocalMachine.OpenSubKey($@"SOFTWARE\Microsoft\Windows\CurrentVersion\AccountPicture\Users\{sid}");
+                foreach (var name in new[] { "Image192", "Image240", "Image448", "Image96" })
+                    if (key?.GetValue(name) is string p && System.IO.File.Exists(p)) { path = p; break; }
+            }
+            if (path == null) return null;
+            var img = new System.Windows.Media.Imaging.BitmapImage();
+            img.BeginInit();
+            img.CacheOption = System.Windows.Media.Imaging.BitmapCacheOption.OnLoad;
+            img.DecodePixelWidth = 128;
+            img.UriSource = new Uri(path);
+            img.EndInit();
+            img.Freeze();
+            return img;
+        }
+        catch { return null; }
+    }
 
     private void Tick()
     {
@@ -201,6 +236,8 @@ public sealed class DashboardWindow : PanelWindow
         _mArtist.Text = m.HasMedia ? m.Artist : "Lance de la musique (Spotify, YouTube...)";
         _cover.Source = m.Cover;
         _playIcon.Text = m.Playing ? Icons.Pause : Icons.Play;
+        if (IsOpen && m.Playing && App.Config.Dashboard.ShowVisualizer) _viz.Start(); else _viz.Stop();
+        _viz.Visibility = App.Config.Dashboard.ShowVisualizer ? Visibility.Visible : Visibility.Collapsed;
     }
 
     private async Task UpdateWeatherAsync()
@@ -210,7 +247,7 @@ public sealed class DashboardWindow : PanelWindow
         {
             _wIcon.Text = Icons.Sunny;
             _wTemp.Text = "Météo";
-            _wDesc.Text = "Ajoute ta ville dans\ndashboard.weatherLocation";
+            _wDesc.Text = "Ajoute ta ville dans\nles paramètres (Météo)";
             return;
         }
         var w = _host.Weather;

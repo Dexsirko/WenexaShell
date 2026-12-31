@@ -11,14 +11,19 @@ using WenexaShell.Wm;
 
 namespace WenexaShell.Ui;
 
-/// <summary>La barre : logo, bureaux, fenetre active, horloge, etat (son, reseau, batterie), alimentation.</summary>
+/// <summary>
+/// La barre : logo, bureaux, favoris, fenetre active, visualiseur, etat (son, reseau, batterie), horloge, alimentation.
+/// </summary>
 public sealed class BarWindow : ShellWindow
 {
     private readonly ShellHost _host;
     private MonitorState _mon;
     private bool _vertical;
     private readonly StackPanel _workspaces = new();
-    private readonly List<Border> _wsDots = new();
+    private readonly List<(Pill Box, TextBlock? Num)> _wsItems = new();
+    private readonly TextBlock _specialIcon = Kit.Icon(Icons.Layers, 16, "Tertiary");
+    private readonly StackPanel _favorites = new();
+    private readonly List<(string AppId, Pill Dot)> _favDots = new();
     private readonly Image _activeIcon = new() { Width = 22, Height = 22 };
     private readonly TextBlock _activeTitle = Kit.Text("", 13, "OnSurfaceVariant");
     private readonly TextBlock _clockA = Kit.Text("", 15, "Primary", FontWeights.SemiBold);
@@ -26,8 +31,9 @@ public sealed class BarWindow : ShellWindow
     private readonly TextBlock _volIcon = Kit.Icon(Icons.VolumeUp, 19);
     private readonly TextBlock _netIcon = Kit.Icon(Icons.Wifi, 19);
     private readonly TextBlock _batIcon = Kit.Icon(Icons.Battery, 19);
-    private readonly FrameworkElement _activeBox;
-    private Button? _batButton;
+    private readonly StackPanel _activeBox = new();
+    private Visualizer? _viz;
+    private Button? _batButton, _coffee, _volButton;
 
     public BarWindow(ShellHost host, MonitorState mon)
     {
@@ -35,71 +41,105 @@ public sealed class BarWindow : ShellWindow
         _mon = mon;
         Title = "WenexaShell barre";
         SetResourceReference(BackgroundProperty, "Surface");
-        _activeBox = new StackPanel();
+        KeepAwake.Changed += UpdateStatus;
+        Closed += (_, _) => { KeepAwake.Changed -= UpdateStatus; _viz?.Stop(); };
         Build();
     }
+
+    private Thickness Along(double a, double b) => _vertical ? new Thickness(0, a, 0, b) : new Thickness(a, 0, b, 0);
+
+    private static void Detach(UIElement e) { if (e is FrameworkElement { Parent: Panel p }) p.Children.Remove(e); }
 
     private void Build()
     {
         var cfg = App.Config;
         _vertical = ShellLayout.Vertical(cfg);
         var orient = _vertical ? Orientation.Vertical : Orientation.Horizontal;
+        _viz?.Stop();
 
-        // --- logo
-        var logo = Kit.Ghost(Kit.Icon(Icons.Sparkle, 22, "Primary"), () => _host.Command("launcher.toggle"), "Lanceur (touche Windows)", 7);
+        // --- logo : clic = lanceur, clic droit = parametres
+        var logo = Kit.Ghost(Kit.Icon(Icons.Sparkle, 22, "Primary"), () => _host.Command("launcher.toggle"), "Lanceur  ·  clic droit : paramètres", 7);
+        logo.MouseRightButtonUp += (_, e) => { _host.Command("settings.open"); e.Handled = true; };
 
         // --- bureaux
         _workspaces.Orientation = orient;
         _workspaces.Children.Clear();
-        _wsDots.Clear();
+        _wsItems.Clear();
+        bool numbers = cfg.Bar.WorkspaceStyle.Equals("numbers", StringComparison.OrdinalIgnoreCase);
         for (int i = 1; i <= cfg.Bar.Workspaces; i++)
         {
             int id = i;
-            var dot = new Border { CornerRadius = new CornerRadius(999), Margin = _vertical ? new Thickness(0, 3, 0, 3) : new Thickness(3, 0, 3, 0) };
-            var hit = new Border { Background = Brushes.Transparent, Padding = new Thickness(5), Child = dot, Cursor = Cursors.Hand, ToolTip = $"Bureau {id}" };
+            TextBlock? num = null;
+            var box = new Pill { Margin = numbers ? new Thickness(1) : Along(3, 3) };
+            if (numbers)
+            {
+                num = Kit.Text(i.ToString(), 12, "OnSurfaceVariant", FontWeights.SemiBold);
+                num.HorizontalAlignment = HorizontalAlignment.Center;
+                num.VerticalAlignment = VerticalAlignment.Center;
+                num.TextTrimming = TextTrimming.None;
+                box.Child = num;
+                box.Width = box.Height = 24;
+            }
+            var hit = new Border { Background = Brushes.Transparent, Padding = new Thickness(numbers ? 1 : 5), Child = box, Cursor = Cursors.Hand, ToolTip = $"Bureau {id}" };
             hit.MouseLeftButtonUp += (_, _) => _host.Command($"workspace.go {id}");
-            _wsDots.Add(dot);
+            _wsItems.Add((box, num));
             _workspaces.Children.Add(hit);
         }
-        var wsPill = new Border { CornerRadius = new CornerRadius(999), Padding = new Thickness(2, 6, 2, 6), Child = _workspaces, Margin = new Thickness(4) };
-        if (!_vertical) wsPill.Padding = new Thickness(6, 2, 6, 2);
+        Detach(_specialIcon);
+        _specialIcon.Margin = Along(4, 2);
+        _workspaces.Children.Add(_specialIcon);
+        var wsPill = new Pill { Padding = _vertical ? new Thickness(2, 6, 2, 6) : new Thickness(6, 2, 6, 2), Child = _workspaces, Margin = new Thickness(4) };
         wsPill.SetResourceReference(Border.BackgroundProperty, "SurfaceContainer");
         wsPill.MouseWheel += (_, e) => _host.Command(e.Delta < 0 ? "workspace.next" : "workspace.prev");
 
+        // --- favoris
+        _favorites.Orientation = orient;
+        _favorites.Margin = Along(6, 0);
+        BuildFavorites();
+
         // --- fenetre active
-        var active = (StackPanel)_activeBox;
-        active.Orientation = orient;
-        active.Children.Clear();
-        active.Margin = new Thickness(6);
-        active.Children.Add(_activeIcon);
+        _activeBox.Orientation = orient;
+        _activeBox.Children.Clear();
+        _activeBox.Margin = new Thickness(6);
+        _activeBox.Children.Add(_activeIcon);
         _activeTitle.Margin = _vertical ? new Thickness(0, 8, 0, 0) : new Thickness(8, 0, 0, 0);
         _activeTitle.VerticalAlignment = VerticalAlignment.Center;
         if (_vertical)
         {
             _activeTitle.LayoutTransform = new RotateTransform(90);
-            _activeTitle.Width = 340;
+            _activeTitle.Width = 300;
+            _activeTitle.MaxWidth = double.PositiveInfinity;
             _activeTitle.TextAlignment = TextAlignment.Center;
         }
-        else _activeTitle.MaxWidth = 420;
-        active.Children.Add(_activeTitle);
-        active.Visibility = cfg.Bar.ShowActiveWindow ? Visibility.Visible : Visibility.Collapsed;
+        else { _activeTitle.LayoutTransform = null; _activeTitle.Width = double.NaN; _activeTitle.MaxWidth = 420; }
+        _activeBox.Children.Add(_activeTitle);
+        _activeBox.Visibility = cfg.Bar.ShowActiveWindow ? Visibility.Visible : Visibility.Collapsed;
+
+        // --- visualiseur (quand de la musique joue)
+        _viz = new Visualizer(6) { Width = 28, Height = 22, Margin = new Thickness(4, 6, 4, 6), Visibility = Visibility.Collapsed };
+
+        // --- rester eveille
+        _coffee = Kit.Ghost(Kit.Icon(Icons.Coffee, 19, "Tertiary"), () => KeepAwake.Set(false), "Le PC reste allumé  ·  clic : arrêter", 5);
+        _coffee.Visibility = Visibility.Collapsed;
 
         // --- etat
         var status = new StackPanel { Orientation = orient };
-        var vol = Kit.Ghost(_volIcon, () => _host.Command("volume mute"), "Molette : volume  ·  clic : muet", 5);
-        vol.MouseWheel += (_, e) => _host.Command(e.Delta > 0 ? "volume up" : "volume down");
-        status.Children.Add(vol);
+        Detach(_volIcon); Detach(_netIcon); Detach(_batIcon);
+        _volButton = Kit.Ghost(_volIcon, () => _host.Command("audio.popup"), "Son  ·  molette : volume  ·  clic droit : muet", 5);
+        _volButton.MouseWheel += (_, e) => _host.Command(e.Delta > 0 ? "volume up" : "volume down");
+        _volButton.MouseRightButtonUp += (_, e) => { _host.Command("volume mute"); e.Handled = true; };
+        status.Children.Add(_volButton);
         status.Children.Add(Kit.Ghost(_netIcon, () => Launch.Run("ms-settings:network"), "Réseau", 5));
-        var bat = Kit.Ghost(_batIcon, () => Launch.Run("ms-settings:batterysaver"), "Batterie", 5);
-        status.Children.Add(bat);
-        _batButton = bat;
-        var statusPill = new Border { CornerRadius = new CornerRadius(999), Padding = new Thickness(2, 4, 2, 4), Child = status, Margin = new Thickness(4) };
+        _batButton = Kit.Ghost(_batIcon, () => Launch.Run("ms-settings:batterysaver"), "Batterie", 5);
+        status.Children.Add(_batButton);
+        var statusPill = new Pill { Padding = _vertical ? new Thickness(2, 4, 2, 4) : new Thickness(4, 2, 4, 2), Child = status, Margin = new Thickness(4) };
         statusPill.SetResourceReference(Border.BackgroundProperty, "SurfaceContainer");
 
         // --- horloge
         var clock = new StackPanel { Orientation = orient, Margin = new Thickness(4, 8, 4, 8), Cursor = Cursors.Hand, Background = Brushes.Transparent };
         _clockA.HorizontalAlignment = _clockB.HorizontalAlignment = HorizontalAlignment.Center;
         _clockA.TextTrimming = _clockB.TextTrimming = TextTrimming.None;
+        Detach(_clockA); Detach(_clockB);
         clock.Children.Add(_clockA);
         if (!_vertical) clock.Children.Add(Kit.Text(":", 15, "Primary", FontWeights.SemiBold));
         clock.Children.Add(_clockB);
@@ -112,7 +152,10 @@ public sealed class BarWindow : ShellWindow
         var start = new StackPanel { Orientation = orient, HorizontalAlignment = HorizontalAlignment.Center, VerticalAlignment = VerticalAlignment.Center };
         start.Children.Add(logo);
         start.Children.Add(wsPill);
+        start.Children.Add(_favorites);
         var end = new StackPanel { Orientation = orient, HorizontalAlignment = HorizontalAlignment.Center, VerticalAlignment = VerticalAlignment.Center };
+        end.Children.Add(_viz);
+        end.Children.Add(_coffee);
         end.Children.Add(statusPill);
         end.Children.Add(clock);
         end.Children.Add(power);
@@ -123,23 +166,76 @@ public sealed class BarWindow : ShellWindow
             grid.RowDefinitions.Add(new RowDefinition { Height = GridLength.Auto });
             grid.RowDefinitions.Add(new RowDefinition { Height = new GridLength(1, GridUnitType.Star) });
             grid.RowDefinitions.Add(new RowDefinition { Height = GridLength.Auto });
-            Grid.SetRow(_activeBox, 1); Grid.SetRow(end, 2);
-            _activeBox.VerticalAlignment = VerticalAlignment.Center;
-            _activeBox.HorizontalAlignment = HorizontalAlignment.Center;
+            Grid.SetRow(_activeBox, 1); Grid.SetRow(end, 2); Grid.SetColumn(_activeBox, 0); Grid.SetColumn(end, 0);
         }
         else
         {
             grid.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
             grid.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
             grid.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
-            Grid.SetColumn(_activeBox, 1); Grid.SetColumn(end, 2);
-            _activeBox.HorizontalAlignment = HorizontalAlignment.Center;
-            _activeBox.VerticalAlignment = VerticalAlignment.Center;
+            Grid.SetColumn(_activeBox, 1); Grid.SetColumn(end, 2); Grid.SetRow(_activeBox, 0); Grid.SetRow(end, 0);
         }
+        _activeBox.HorizontalAlignment = HorizontalAlignment.Center;
+        _activeBox.VerticalAlignment = VerticalAlignment.Center;
+        _activeBox.ClipToBounds = true;
         grid.Children.Add(start);
         grid.Children.Add(_activeBox);
         grid.Children.Add(end);
         Content = grid;
+    }
+
+    /// <summary>Favoris : clic = ouvrir ou retrouver la fenetre, clic molette = nouvelle fenetre, clic droit = retirer.</summary>
+    public void BuildFavorites()
+    {
+        _favorites.Children.Clear();
+        _favDots.Clear();
+        var cfg = App.Config;
+        _favorites.Visibility = cfg.Bar.ShowFavorites && cfg.Launcher.Favorites.Count > 0 ? Visibility.Visible : Visibility.Collapsed;
+        foreach (var id in cfg.Launcher.Favorites)
+        {
+            var app = _host.Apps.Find(id);
+            if (app == null) continue;
+            var img = new Image { Width = 24, Height = 24, Source = ShellIcons.ForApp(app.AppId, 32) };
+            var dot = new Pill { Width = 4, Height = 4, Visibility = Visibility.Hidden };
+            dot.SetResourceReference(Border.BackgroundProperty, "Primary");
+            var stack = new StackPanel { Orientation = _vertical ? Orientation.Horizontal : Orientation.Vertical };
+            if (_vertical)
+            {
+                // le point a gauche de l'icone, cote bord d'ecran
+                dot.VerticalAlignment = VerticalAlignment.Center;
+                dot.Margin = new Thickness(0, 0, 3, 0);
+                stack.Children.Add(dot);
+                stack.Children.Add(img);
+                stack.Margin = new Thickness(-7, 0, 0, 0);
+            }
+            else
+            {
+                dot.HorizontalAlignment = HorizontalAlignment.Center;
+                dot.Margin = new Thickness(0, 3, 0, 0);
+                stack.Children.Add(img);
+                stack.Children.Add(dot);
+            }
+            string appId = app.AppId;
+            var b = Kit.Ghost(stack, () => _host.Command("favorite.open " + appId), app.Name + "  ·  clic molette : nouvelle fenêtre  ·  clic droit : retirer", 5);
+            b.PreviewMouseDown += (_, e) => { if (e.ChangedButton == MouseButton.Middle) { _host.Command("favorite.new " + appId); e.Handled = true; } };
+            b.MouseRightButtonUp += (_, e) => { _host.Command("favorite.toggle " + appId); e.Handled = true; };
+            b.Margin = Along(1, 1);
+            _favorites.Children.Add(b);
+            _favDots.Add((appId, dot));
+        }
+        UpdateFavorites();
+    }
+
+    public void UpdateFavorites()
+    {
+        if (_favDots.Count == 0) return;
+        var running = _host.RunningWindows();
+        foreach (var (id, dot) in _favDots)
+        {
+            var app = _host.Apps.Find(id);
+            bool on = app != null && running.Any(r => AppIndex.Matches(app, r.Process, r.Exe));
+            dot.Visibility = on ? Visibility.Visible : Visibility.Hidden;
+        }
     }
 
     public void Layout(MonitorState mon)
@@ -155,6 +251,12 @@ public sealed class BarWindow : ShellWindow
     }
 
     public void Rebuild() { Build(); Layout(_mon); }
+
+    /// <summary>Rectangle de la barre (pixels), pour placer les menus a cote.</summary>
+    public Native.RECT BarRect => _barRect;
+
+    /// <summary>Centre du bouton du son en pixels d'ecran.</summary>
+    public Point? VolumeButtonScreen => _volButton is { IsVisible: true } b ? b.PointToScreen(new Point(b.ActualWidth / 2, b.ActualHeight / 2)) : null;
 
     // --- Barre d'application : Windows reserve la place de la barre (les fenetres agrandies s'arretent a cote).
     private static readonly uint AppBarMsg = Native.RegisterWindowMessage("WenexaShellAppBar");
@@ -200,19 +302,35 @@ public sealed class BarWindow : ShellWindow
     {
         var wm = _host.Wm;
         int activeId = _mon.Active?.Id ?? 1;
-        for (int i = 0; i < _wsDots.Count; i++)
+        for (int i = 0; i < _wsItems.Count; i++)
         {
-            var dot = _wsDots[i];
+            var (box, num) = _wsItems[i];
             bool isActive = activeId == i + 1;
             bool occupied = wm?.Workspaces[i].Windows.Count > 0;
+            if (num != null)
+            {
+                if (isActive) box.SetResourceReference(Border.BackgroundProperty, "Primary");
+                else if (occupied) box.SetResourceReference(Border.BackgroundProperty, "SurfaceHighest");
+                else box.Background = Brushes.Transparent;
+                num.SetResourceReference(TextBlock.ForegroundProperty, isActive ? "OnPrimary" : occupied ? "OnSurface" : "Outline");
+                continue;
+            }
             double len = isActive ? 26 : occupied ? 10 : 8;
             double thick = isActive || occupied ? 10 : 8;
-            var key = isActive ? "Primary" : occupied ? "OnSurfaceVariant" : "SurfaceHighest";
-            dot.SetResourceReference(Border.BackgroundProperty, key);
+            box.SetResourceReference(Border.BackgroundProperty, isActive ? "Primary" : occupied ? "OnSurfaceVariant" : "SurfaceHighest");
             var prop = _vertical ? HeightProperty : WidthProperty;
-            if (_vertical) dot.Width = thick; else dot.Height = thick;
-            double from = double.IsNaN(_vertical ? dot.Height : dot.Width) ? len : (_vertical ? dot.Height : dot.Width);
-            dot.BeginAnimation(prop, new DoubleAnimation(from, len, Kit.Ms(220)) { EasingFunction = Kit.EaseOut });
+            if (_vertical) box.Width = thick; else box.Height = thick;
+            double cur = _vertical ? box.Height : box.Width;
+            double from = double.IsNaN(cur) ? len : cur;
+            box.BeginAnimation(prop, new DoubleAnimation(from, len, Kit.Ms(220)) { EasingFunction = Kit.EaseOut });
+        }
+
+        string? special = _mon.Special?.Special;
+        _specialIcon.Visibility = special != null ? Visibility.Visible : Visibility.Collapsed;
+        if (special != null)
+        {
+            _specialIcon.Text = special switch { "music" => Icons.Music, "chat" => Icons.Forum, "term" => Icons.Terminal, _ => Icons.Layers };
+            _specialIcon.ToolTip = "Bureau spécial ouvert : " + special;
         }
 
         var f = wm?.Focused;
@@ -227,6 +345,7 @@ public sealed class BarWindow : ShellWindow
             _activeTitle.Text = wm == null ? "" : "Bureau " + activeId;
             _activeIcon.Source = null;
         }
+        UpdateFavorites();
     }
 
     public void UpdateClock()
@@ -235,7 +354,6 @@ public sealed class BarWindow : ShellWindow
         bool h24 = App.Config.Bar.Clock24h;
         _clockA.Text = h24 ? now.ToString("HH") : now.ToString("hh");
         _clockB.Text = now.ToString("mm");
-        ToolTip = null;
     }
 
     public void UpdateStatus()
@@ -251,5 +369,14 @@ public sealed class BarWindow : ShellWindow
         var bat = SystemStats.Battery();
         if (bat is { } b) _batIcon.Text = b.Charging ? Icons.BatteryCharging : Icons.Battery;
         if (_batButton != null) _batButton.Visibility = bat != null ? Visibility.Visible : Visibility.Collapsed; // cache sur un PC fixe
+        if (_coffee != null) _coffee.Visibility = KeepAwake.On ? Visibility.Visible : Visibility.Collapsed;
+
+        // visualiseur : seulement pendant la lecture
+        bool play = App.Config.Bar.ShowVisualizer && _host.Media.Playing && IsVisible;
+        if (_viz != null)
+        {
+            _viz.Visibility = play ? Visibility.Visible : Visibility.Collapsed;
+            if (play) _viz.Start(); else _viz.Stop();
+        }
     }
 }

@@ -81,6 +81,33 @@ if (-not $KeepSettings) {
         Say "Theme Windows remis comme avant."
     }
 
+    $acc = Join-Path $BackupDir 'accent.json'
+    if (Test-Path $acc) {
+        foreach ($v in (Get-Content $acc -Raw | ConvertFrom-Json)) {
+            $path = 'HKCU:\' + $v.Key
+            if (-not (Test-Path $path)) { New-Item -Path $path -Force | Out-Null }
+            switch ($v.Kind) {
+                'dword' { Set-ItemProperty -Path $path -Name $v.Name -Value ([int]$v.Value) -Type DWord }
+                'binary' { Set-ItemProperty -Path $path -Name $v.Name -Value ([Convert]::FromBase64String($v.Value)) -Type Binary }
+                'string' { Set-ItemProperty -Path $path -Name $v.Name -Value $v.Value -Type String }
+                default { Remove-ItemProperty -Path $path -Name $v.Name -ErrorAction SilentlyContinue }
+            }
+        }
+        Say "Couleur d'accent de Windows remise comme avant."
+    }
+
+    # bloc du terminal Wenexa dans les profils PowerShell
+    $docs = [Environment]::GetFolderPath('MyDocuments')
+    foreach ($prof in @((Join-Path $docs 'PowerShell\Microsoft.PowerShell_profile.ps1'), (Join-Path $docs 'WindowsPowerShell\Microsoft.PowerShell_profile.ps1'))) {
+        if (-not (Test-Path $prof)) { continue }
+        $text = Get-Content $prof -Raw
+        if ($text -and $text.Contains('# >>> WenexaShell terminal >>>')) {
+            $text = [regex]::Replace($text, '(?s)\r?\n?# >>> WenexaShell terminal >>>.*?# <<< WenexaShell terminal <<<\r?\n?', "`r`n")
+            Set-Content -Path $prof -Value $text.TrimEnd() -Encoding UTF8
+            Say "Profil PowerShell nettoye ($prof)."
+        }
+    }
+
     $wtBak = Join-Path $BackupDir 'terminal-settings.json'
     $wt = Join-Path $env:LOCALAPPDATA 'Packages\Microsoft.WindowsTerminal_8wekyb3d8bbwe\LocalState\settings.json'
     if ((Test-Path $wtBak) -and (Test-Path (Split-Path $wt))) { Copy-Item $wtBak $wt -Force; Say "Terminal Windows remis comme avant." }

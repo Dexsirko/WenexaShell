@@ -189,7 +189,17 @@ public sealed class WeatherService
         if (!force && city == _city && DateTime.UtcNow - _last < TimeSpan.FromMinutes(30)) return Temperature != null;
         try
         {
-            if (city != _city || _place == null)
+            if ((city != _city || _place == null) && city.Equals("auto", StringComparison.OrdinalIgnoreCase))
+            {
+                // position approximative d'apres l'adresse IP (comme Caelestia)
+                var ip = await Http.GetStringAsync("https://ipwho.is/?fields=success,latitude,longitude,city");
+                using var id = JsonDocument.Parse(ip);
+                var root = id.RootElement;
+                if (!root.TryGetProperty("success", out var ok) || !ok.GetBoolean()) return false;
+                _place = (root.GetProperty("latitude").GetDouble(), root.GetProperty("longitude").GetDouble(), root.GetProperty("city").GetString() ?? "");
+                _city = city;
+            }
+            else if (city != _city || _place == null)
             {
                 var geo = await Http.GetStringAsync($"https://geocoding-api.open-meteo.com/v1/search?count=1&language=fr&name={Uri.EscapeDataString(city)}");
                 using var gd = JsonDocument.Parse(geo);

@@ -16,15 +16,22 @@ Un seul programme, léger, réécrit de zéro en C# pour Windows.
 
 | | |
 |---|---|
-| **Fenêtres en tuiles** | Disposition *dwindle* (comme Hyprland) ou *master*, espaces réglables, animations, glisser une fenêtre sur une autre pour les échanger. |
-| **10 bureaux** | `Win + 1…0` pour changer, `Win + Alt + 1…0` pour y envoyer la fenêtre. |
-| **Barre** | Logo, bureaux, fenêtre active, son, réseau, batterie, horloge, alimentation. À gauche par défaut (ou en haut, à droite, en bas). |
+| **Fenêtres en tuiles** | Disposition *dwindle* (comme Hyprland) ou *master*, espaces réglables, animations. `Win` + clic pour déplacer, `Win` + clic droit pour redimensionner. |
+| **10 bureaux + bureaux spéciaux** | `Win + 1…0` pour changer. Bureaux spéciaux par-dessus l'écran comme sur Hyprland : musique (`Win + M`), Discord (`Win + D`), terminal déroulant (`Win + ²`). |
+| **Paramètres** | Une vraie fenêtre de réglages (`Win + Alt + S`) : préréglages d'apparence, barre, fenêtres, raccourcis modifiables en un clic, favoris, intégrations. Plus besoin d'ouvrir `shell.json`. |
+| **Raccourcis Hyprland** | Préréglage *Hyprland* par défaut (`Win + Q` terminal, `Win + C` fermer, `Win + V` flottante…) ou *Wenexa*. |
+| **Barre** | Logo, bureaux (points ou numéros), **favoris** avec un point sous les applis ouvertes, fenêtre active, visualiseur audio, son, réseau, batterie, horloge. |
+| **Favoris** | Épingle tes applis (`Ctrl + P` dans le lanceur) : elles s'affichent dans la barre et en tête du lanceur. Clic = retrouver la fenêtre ouverte ou lancer l'appli. |
+| **Son** | Clic sur l'icône du son : volume et choix de la sortie (haut-parleurs, casque…). Visualiseur façon *cava* dans la barre et le tableau de bord. |
+| **Thème partout** | Les couleurs du shell s'appliquent aux barres de titre, à l'accent de Windows (menu Démarrer, Paramètres), au Terminal, à Spotify (Spicetify) et à Discord (Vencord / BetterDiscord). |
+| **Wallpaper Engine** | Les couleurs suivent aussi ton fond animé ; les fonds Wallpaper Engine sont dans `>wallpaper`. |
+| **Terminal Wenexa** | En un clic : police Nerd Font, invite Starship aux couleurs du thème, fastfetch, suggestions PowerShell. |
 | **Cadre arrondi** | Le contour de l'écran signature de Caelestia ; les panneaux en sortent avec des raccords arrondis. |
-| **Lanceur** | Touche Windows : applications (classiques et Store), calculatrice, actions avec `>`, fonds d'écran avec `>wallpaper`, thèmes avec `>scheme`. |
-| **Tableau de bord** | `Win + N` : heure, calendrier, météo, musique en cours (Spotify, navigateur…), processeur, mémoire, disque, réseau. |
+| **Lanceur** | Touche Windows : favoris, applications (classiques et Store), calculatrice, actions avec `>`, fonds d'écran avec `>wallpaper`, thèmes avec `>scheme`. |
+| **Tableau de bord** | `Win + N` : ta photo de profil, heure, calendrier, météo (automatique), musique en cours, processeur, mémoire, disque, réseau. |
 | **Couleurs dynamiques** | Les couleurs du shell et la bordure de la fenêtre active suivent ton fond d'écran (ou un thème fixe : mocha, nord, gruvbox, rosepine, tokyonight). |
 | **Volume** | Indicateur sur le bord droit quand le son change. |
-| **Alimentation** | `Win + Échap` : verrouiller, veille, déconnexion, redémarrer, éteindre. |
+| **Alimentation** | `Win + Échap` : verrouiller, veille, déconnexion, redémarrer, éteindre, **rester éveillé** (tasse dans la barre). |
 | **Sécurité** | Si le shell s'arrête mal, toutes les fenêtres cachées sont rendues au prochain lancement (ou avec `WenexaShell.exe --recover`). |
 
 ## Installation (progressive)
@@ -61,21 +68,25 @@ powershell -ExecutionPolicy Bypass -File .\uninstall.ps1
 | `Win` | Lanceur |
 | `Win + N` | Tableau de bord |
 | `Win + Échap` | Menu d'alimentation |
+| `Win + Alt + S` | Paramètres |
 | `Win + 1…0` | Aller au bureau 1…10 |
-| `Win + Alt + 1…0` / `Win + Maj + 1…0` | Envoyer la fenêtre sur un bureau (en la suivant / sans la suivre) |
+| `Win + Maj + 1…0` / `Win + Alt + 1…0` | Envoyer la fenêtre sur un bureau (en la suivant / sans la suivre) |
 | `Win + ← ↑ → ↓` | Changer de fenêtre |
 | `Win + Maj + ← ↑ → ↓` | Déplacer la fenêtre |
-| `Win + Q` | Fermer la fenêtre |
+| `Win + Q` / `Win + Entrée` | Terminal |
+| `Win + C` | Fermer la fenêtre |
+| `Win + V` | Fenêtre flottante |
 | `Win + F` | Plein écran |
-| `Win + Alt + Espace` | Fenêtre flottante |
-| `Win + T` / `W` / `E` / `C` | Terminal / navigateur / explorateur / éditeur |
+| `Win + M` / `Win + D` / `Win + ²` | Musique / Discord / terminal déroulant (bureaux spéciaux) |
+| `Win` + clic gauche / droit | Déplacer / redimensionner une fenêtre |
 
+C'est le préréglage **Hyprland** ; le préréglage **Wenexa** (celui de la v0.1) se choisit dans les paramètres.
 Liste complète et personnalisation : [docs/RACCOURCIS.md](docs/RACCOURCIS.md).
 
 ## Configuration
 
-Tout se règle dans `%APPDATA%\WenexaShell\shell.json` (lanceur → `>config`).
-Le fichier est relu dès que tu l'enregistres. Toutes les options : [docs/CONFIGURATION.md](docs/CONFIGURATION.md).
+Le plus simple : **Paramètres** (`Win + Alt + S`, clic droit sur le logo de la barre, ou l'icône de notification).
+Tout est aussi dans `%APPDATA%\WenexaShell\shell.json`, relu dès que tu l'enregistres. Toutes les options : [docs/CONFIGURATION.md](docs/CONFIGURATION.md).
 
 ```json
 {
@@ -112,6 +123,8 @@ Organisation du code : [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md).
 - `Win + L` et `Ctrl + Alt + Suppr` sont réservés par Windows et ne peuvent pas être changés.
 - Les fenêtres lancées en administrateur ne peuvent pas être rangées (Windows l'interdit) : elles restent flottantes.
 - Les notifications de Windows ne sont pas encore reprises dans le shell (voir la [feuille de route](docs/FEUILLE-DE-ROUTE.md)).
+- Discord n'accepte un thème qu'avec un mod (Vencord ou BetterDiscord) ; Spotify a besoin de Spicetify.
+- Les applis du Store (Paramètres, Photos…) ne sont jamais rendues transparentes : Windows les dessine mal sinon.
 - Windows affiche aussi son propre indicateur de volume.
 
 ## Crédits

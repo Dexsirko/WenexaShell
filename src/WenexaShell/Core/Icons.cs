@@ -12,5 +12,11 @@ public static class Icons
         Storm = "\uebdb", Fog = "\ue3a5", Person = "\ue7fd", Schedule = "\ue8b5", Calendar = "\uebcc", Music = "\ue405",
         Up = "\ue5d8", Down = "\ue5db", Terminal = "\ueb8e", Folder = "\ue2c7", Refresh = "\ue5d5", Close = "\ue5cd",
         Shuffle = "\ue043", Desktop = "\ue30c", Window = "\uf088", Water = "\ue798", Air = "\uefd8", Casino = "\ueb40",
-        Dashboard = "\ue66b", Left = "\ue314", Right = "\ue315", Sparkle = "\ue65f", Wallpaper = "\ue75f", Bell = "\ue7f4", Bolt = "\uea0b";
+        Dashboard = "\ue66b", Left = "\ue314", Right = "\ue315", Sparkle = "\ue65f", Wallpaper = "\ue75f", Bell = "\ue7f4", Bolt = "\uea0b",
+        Coffee = "\uefef", Star = "\ue838", StarBorder = "\ue83a", Pin = "\uf10d", Keyboard = "\ue312", Tune = "\ue429",
+        Extension = "\ue87b", Info = "\ue88e", Speaker = "\ue32d", Headphones = "\uf01f", Check = "\ue5ca", Equalizer = "\ue1b8",
+        Brush = "\ue3ae", Add = "\ue145", Remove = "\ue15b", OpenNew = "\ue89e", Quilt = "\ue8f1", Layers = "\ue53b",
+        Forum = "\ue0bf", QueueMusic = "\ue03d", Mouse = "\ue323", Mosaic = "\ue660", Code = "\ue86f", Save = "\ue161",
+        Edit = "\ue3c9", Workspaces = "\ue1a0", Sidebar = "\uf114", BorderOuter = "\ue233", Opacity = "\ue91c",
+        Delete = "\ue872", Game = "\ue338";
 }
