@@ -271,7 +271,9 @@ if ($Level -ge 2 -and -not $NoLaunch) {
     if ($Level -ge 3) {
         Say "  Win + 1..9          : changer de bureau"
         Say "  Win + fleches       : changer de fenetre   (Win + Maj + fleches : deplacer)"
-        Say "  Win + Q / F / Alt+Espace : fermer / plein ecran / flottante"
+        Say "  Win + Q / C / V / F : terminal / fermer / flottante / plein ecran (style Hyprland)"
+        Say "  Win + M / D / (2)    : musique / Discord / terminal deroulant (bureaux speciaux)"
+        Say "  Win + Alt + S       : parametres (raccourcis, theme, favoris, integrations)"
     }
     Say "  Configuration       : $ConfigFile (rechargee automatiquement)"
     Say "  Probleme ?          : `"$Exe`" --recover  rend toutes les fenetres"
