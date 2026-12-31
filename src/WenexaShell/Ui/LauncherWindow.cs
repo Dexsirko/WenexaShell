@@ -1,0 +1,224 @@
+using System.IO;
+using System.Windows;
+using System.Windows.Controls;
+using System.Windows.Input;
+using System.Windows.Media;
+using WenexaShell.Core;
+using WenexaShell.Services;
+
+namespace WenexaShell.Ui;
+
+/// <summary>
+/// Lanceur (touche Windows) : applications, calculatrice, actions avec "&gt;",
+/// fonds d'ecran (&gt;wallpaper) et themes (&gt;scheme).
+/// </summary>
+public sealed class LauncherWindow : PanelWindow
+{
+    private sealed record Item(string Title, string Subtitle, Func<ImageSource?>? Image, string? Glyph, Action Run, string? Complete = null);
+
+    private readonly ShellHost _host;
+    private readonly TextBox _input = new();
+    private readonly StackPanel _list = new();
+    private readonly TextBlock _hint = Kit.Text("", 12, "OnSurfaceVariant");
+    private List<Item> _items = [];
+    private int _sel;
+
+    protected override Size PanelSize => new(640, 74 + App.Config.Launcher.MaxShown * 58 + 40);
+
+    public LauncherWindow(ShellHost host) : base("bottom")
+    {
+        _host = host;
+        Title = "WenexaShell lanceur";
+
+        _input.BorderThickness = new Thickness(0);
+        _input.Background = Brushes.Transparent;
+        _input.FontSize = 16;
+        _input.VerticalContentAlignment = VerticalAlignment.Center;
+        _input.SetResourceReference(ForegroundProperty, "OnSurface");
+        _input.SetResourceReference(TextBox.CaretBrushProperty, "Primary");
+        _input.SetResourceReference(TextBox.SelectionBrushProperty, "PrimaryContainer");
+        _input.TextChanged += (_, _) => Refresh();
+        _input.PreviewKeyDown += OnKey;
+
+        var placeholder = Kit.Text("Rechercher une appli, calculer, ou > pour les actions", 15, "Outline");
+        placeholder.IsHitTestVisible = false;
+        placeholder.VerticalAlignment = VerticalAlignment.Center;
+        placeholder.Margin = new Thickness(3, 0, 0, 0);
+        _input.TextChanged += (_, _) => placeholder.Visibility = _input.Text.Length == 0 ? Visibility.Visible : Visibility.Collapsed;
+
+        var field = new Grid();
+        field.Children.Add(placeholder);
+        field.Children.Add(_input);
+
+        var searchRow = new DockPanel { Height = 50 };
+        var icon = Kit.Icon(Icons.Search, 22, "Primary");
+        icon.Margin = new Thickness(16, 0, 10, 0);
+        DockPanel.SetDock(icon, Dock.Left);
+        searchRow.Children.Add(icon);
+        searchRow.Children.Add(field);
+        var search = new Border { CornerRadius = new CornerRadius(999), Child = searchRow, Margin = new Thickness(0, 8, 0, 0) };
+        search.SetResourceReference(Border.BackgroundProperty, "SurfaceContainer");
+
+        _hint.Margin = new Thickness(10, 0, 10, 6);
+        var stack = new DockPanel { LastChildFill = false };
+        DockPanel.SetDock(search, Dock.Bottom);
+        DockPanel.SetDock(_hint, Dock.Bottom);
+        DockPanel.SetDock(_list, Dock.Bottom);
+        stack.Children.Add(search);
+        stack.Children.Add(_hint);
+        stack.Children.Add(_list);
+        Body.Child = stack;
+        Body.Padding = new Thickness(12, 12, 12, 14);
+    }
+
+    protected override void OnOpening()
+    {
+        _input.Text = "";
+        Refresh();
+    }
+
+    protected override void OnOpened()
+    {
+        _input.Focus();
+        Keyboard.Focus(_input);
+    }
+
+    public void OpenWith(Wm.MonitorState mon, string text)
+    {
+        if (!IsOpen) Open(mon);
+        _input.Text = text;
+        _input.CaretIndex = text.Length;
+    }
+
+    private void OnKey(object sender, KeyEventArgs e)
+    {
+        switch (e.Key)
+        {
+            case Key.Down: Select(_sel - 1); e.Handled = true; break;
+            case Key.Up: Select(_sel + 1); e.Handled = true; break;
+            case Key.Tab:
+                if (_items.Count > 0 && _items[_sel].Complete is { } c) { _input.Text = c; _input.CaretIndex = c.Length; }
+                e.Handled = true; break;
+            case Key.Enter:
+                if (_items.Count > 0) RunItem(_items[_sel]);
+                e.Handled = true; break;
+        }
+    }
+
+    private void RunItem(Item it)
+    {
+        Close(animated: true);
+        try { it.Run(); } catch (Exception ex) { Log.Error("Lanceur", ex); }
+    }
+
+    private static Item ActionItem(string key, string title, string sub, string glyph, Action run) => new(title, sub, null, glyph, run, ">" + key + " ");
+
+    private List<Item> Actions() =>
+    [
+        ActionItem("wallpaper", "Fonds d'écran", "Choisir un fond d'écran (et ses couleurs)", Icons.Wallpaper, () => _host.Command("launcher.open >wallpaper ")),
+        ActionItem("random", "Fond aléatoire", "Un fond d'écran au hasard dans le dossier", Icons.Casino, () => _host.Command("wallpaper.random")),
+        ActionItem("scheme", "Thème de couleurs", "dynamic, mocha, nord, gruvbox, rosepine, tokyonight", Icons.Palette, () => _host.Command("launcher.open >scheme ")),
+        ActionItem("dark", "Mode sombre", "Couleurs sombres", Icons.Dark, () => _host.Command("scheme.mode dark")),
+        ActionItem("light", "Mode clair", "Couleurs claires", Icons.Light, () => _host.Command("scheme.mode light")),
+        ActionItem("lock", "Verrouiller", "Verrouille la session", Icons.Lock, () => Launch.Power("lock")),
+        ActionItem("sleep", "Mettre en veille", "", Icons.Sleep, () => Launch.Power("sleep")),
+        ActionItem("logout", "Se déconnecter", "", Icons.Logout, () => _host.Command("power logout")),
+        ActionItem("reboot", "Redémarrer", "", Icons.Restart, () => _host.Command("power reboot")),
+        ActionItem("shutdown", "Éteindre", "", Icons.Power, () => _host.Command("power shutdown")),
+        ActionItem("config", "Configuration", Paths.ConfigFile, Icons.Settings, () => _host.Command("config.open")),
+        ActionItem("reload", "Recharger le shell", "Relit la configuration et redémarre", Icons.Refresh, () => _host.Command("shell.reload")),
+        ActionItem("recover", "Rendre toutes les fenêtres", "Si une fenêtre a disparu", Icons.Window, () => _host.Command("shell.recover")),
+        ActionItem("quit", "Quitter WenexaShell", "Remet Windows comme avant", Icons.Close, () => _host.Command("shell.quit")),
+    ];
+
+    private void Refresh()
+    {
+        string q = _input.Text;
+        var items = new List<Item>();
+        int max = App.Config.Launcher.MaxShown;
+
+        if (q.StartsWith(">wallpaper", StringComparison.OrdinalIgnoreCase))
+        {
+            string f = q[10..].Trim();
+            string dir = App.Config.WallpapersDir;
+            var files = Wallpaper.List(dir).Where(p => f.Length == 0 || Fuzzy.Score(f, Path.GetFileNameWithoutExtension(p)) > 0);
+            foreach (var p in files.Take(max))
+                items.Add(new Item(Path.GetFileNameWithoutExtension(p), Path.GetDirectoryName(p) ?? "", () => ShellIcons.Thumbnail(p, 96), null,
+                    () => _host.Command($"wallpaper.set {p}")));
+            _hint.Text = items.Count == 0 ? $"Aucune image dans {dir}" : "Entrée : appliquer le fond d'écran et ses couleurs";
+        }
+        else if (q.StartsWith(">scheme", StringComparison.OrdinalIgnoreCase))
+        {
+            string f = q[7..].Trim();
+            foreach (var n in Theme.Names.Where(n => f.Length == 0 || n.Contains(f, StringComparison.OrdinalIgnoreCase)))
+                items.Add(new Item(n, n == "dynamic" ? "Couleurs tirées du fond d'écran" : "Thème fixe", null, Icons.Palette, () => _host.Command($"scheme.set {n}")));
+            _hint.Text = "Thème actuel : " + App.Config.Appearance.Scheme;
+        }
+        else if (q.StartsWith('>'))
+        {
+            string f = q[1..].Trim();
+            foreach (var a in Actions())
+            {
+                string key = a.Complete![1..].Trim();
+                if (f.Length == 0 || Fuzzy.Score(f, key) > 0 || Fuzzy.Score(f, a.Title) > 0) items.Add(a);
+            }
+            _hint.Text = "Tab : compléter   Entrée : lancer";
+        }
+        else
+        {
+            if (Calculator.LooksLikeMath(q) && Calculator.TryEval(q, out double v))
+            {
+                string res = Calculator.Format(v);
+                items.Add(new Item(res, $"{q.TrimStart('=')} =   (Entrée : copier)", null, Icons.Calculate, () => Clipboard.SetText(res)));
+            }
+            foreach (var app in _host.Apps.Search(q, App.Config.Launcher.Hidden).Take(max))
+                items.Add(new Item(app.Name, "Application", () => ShellIcons.ForApp(app.AppId, 48), null, () => { _host.Apps.Used(app); Launch.AppId(app.AppId); }));
+            _hint.Text = q.Length == 0 ? "Tape pour chercher  ·  > actions  ·  >wallpaper fonds d'écran" : "";
+        }
+
+        _items = items.Take(max).ToList();
+        _sel = 0;
+        Render();
+    }
+
+    private void Select(int i)
+    {
+        if (_items.Count == 0) return;
+        _sel = (i % _items.Count + _items.Count) % _items.Count;
+        Render();
+    }
+
+    private void Render()
+    {
+        _list.Children.Clear();
+        for (int i = 0; i < _items.Count; i++)
+        {
+            var it = _items[i];
+            int index = i;
+            FrameworkElement visual;
+            var img = it.Image?.Invoke();
+            if (img != null)
+                visual = new Image { Source = img, Width = it.Subtitle.Contains('\\') ? 64 : 34, Height = 34, Stretch = Stretch.UniformToFill };
+            else
+                visual = Kit.Icon(it.Glyph ?? Icons.Apps, 24, i == _sel ? "OnPrimaryContainer" : "Primary");
+            visual.Margin = new Thickness(6, 0, 14, 0);
+            visual.VerticalAlignment = VerticalAlignment.Center;
+
+            var texts = new StackPanel { VerticalAlignment = VerticalAlignment.Center };
+            texts.Children.Add(Kit.Text(it.Title, 15, i == _sel ? "OnPrimaryContainer" : "OnSurface", FontWeights.Medium));
+            if (it.Subtitle.Length > 0) texts.Children.Add(Kit.Text(it.Subtitle, 12, i == _sel ? "OnPrimaryContainer" : "OnSurfaceVariant"));
+
+            var row = new DockPanel();
+            DockPanel.SetDock(visual, Dock.Left);
+            row.Children.Add(visual);
+            row.Children.Add(texts);
+            var b = new Border { Child = row, CornerRadius = new CornerRadius(16), Padding = new Thickness(6, 8, 6, 8), Margin = new Thickness(0, 1, 0, 1), Cursor = Cursors.Hand };
+            b.SetResourceReference(Border.BackgroundProperty, i == _sel ? "PrimaryContainer" : "Surface");
+            if (i != _sel) b.Background = Brushes.Transparent;
+            b.MouseEnter += (_, _) => { if (_sel != index) { _sel = index; Render(); } };
+            b.MouseLeftButtonUp += (_, _) => RunItem(it);
+            // les resultats s'affichent de bas en haut, le meilleur pres de la barre de recherche
+            _list.Children.Insert(0, b);
+        }
+    }
+}

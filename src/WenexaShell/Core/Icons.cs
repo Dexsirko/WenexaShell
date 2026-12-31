@@ -1,0 +1,16 @@
+namespace WenexaShell.Core;
+
+/// <summary>Glyphes de la police Material Icons Round (Apache 2.0).</summary>
+public static class Icons
+{
+    public const string Home = "\ue88a", Search = "\ue8b6", Apps = "\ue5c3", Grid = "\ue9b0", Power = "\ue8ac", Lock = "\ue897",
+        Sleep = "\uef44", Logout = "\ue9ba", Restart = "\uf053", VolumeUp = "\ue050", VolumeDown = "\ue04d", VolumeMute = "\ue04e",
+        VolumeOff = "\ue04f", Wifi = "\ue63e", Lan = "\ueb2f", WifiOff = "\ue648", Battery = "\ue1a4", BatteryCharging = "\ue1a3",
+        Play = "\ue037", Pause = "\ue034", Next = "\ue044", Prev = "\ue045", Calculate = "\uea5f", Image = "\ue3f4", Palette = "\ue40a",
+        Dark = "\ue51c", Light = "\ue518", Settings = "\ue8b8", Memory = "\ue322", Storage = "\ue1db", Cpu = "\ue30d", Speed = "\ue9e4",
+        Thermostat = "\uf076", Sunny = "\ue430", PartlyCloudy = "\ue42d", Cloud = "\ue2bd", Rain = "\uf1ad", Snow = "\ueb3b",
+        Storm = "\uebdb", Fog = "\ue3a5", Person = "\ue7fd", Schedule = "\ue8b5", Calendar = "\uebcc", Music = "\ue405",
+        Up = "\ue5d8", Down = "\ue5db", Terminal = "\ueb8e", Folder = "\ue2c7", Refresh = "\ue5d5", Close = "\ue5cd",
+        Shuffle = "\ue043", Desktop = "\ue30c", Window = "\uf088", Water = "\ue798", Air = "\uefd8", Casino = "\ueb40",
+        Dashboard = "\ue66b", Left = "\ue314", Right = "\ue315", Sparkle = "\ue65f", Wallpaper = "\ue75f", Bell = "\ue7f4", Bolt = "\uea0b";
+}
