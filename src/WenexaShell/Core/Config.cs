@@ -42,6 +42,10 @@ public sealed class AppearanceConfig
 {
     /// <summary>"dynamic" (couleurs du fond d'ecran) ou le nom d'un theme : mocha, nord, gruvbox, rosepine, tokyonight.</summary>
     public string Scheme { get; set; } = "dynamic";
+    /// <summary>Variante du theme dynamique : tonalspot, vibrant, expressive, fidelity, rainbow, neutral, monochrome.</summary>
+    public string Variant { get; set; } = "tonalspot";
+    /// <summary>Pack d'icones (dossier dans %APPDATA%\\WenexaShell\\icons) ; vide = icones de Windows.</summary>
+    public string IconPack { get; set; } = "";
     /// <summary>"dark" ou "light".</summary>
     public string Mode { get; set; } = "dark";
     public double Rounding { get; set; } = 20;
@@ -77,8 +81,8 @@ public sealed class BorderConfig
 public sealed class OpacityConfig
 {
     public bool Enabled { get; set; } = true;
-    public double Focused { get; set; } = 0.97;
-    public double Unfocused { get; set; } = 0.88;
+    public double Focused { get; set; } = 0.95;
+    public double Unfocused { get; set; } = 0.85;
     public List<string> Exclude { get; set; } = ["process:vlc", "process:mpv", "process:obs64", "process:mstsc"];
 }
 
@@ -87,11 +91,15 @@ public sealed class WindowManagerConfig
     public bool Enabled { get; set; } = true;
     /// <summary>dwindle ou master.</summary>
     public string Layout { get; set; } = "dwindle";
-    public int GapsIn { get; set; } = 6;
+    public int GapsIn { get; set; } = 5;
     public int GapsOut { get; set; } = 10;
     public double SplitRatio { get; set; } = 0.5;
     public bool Animations { get; set; } = true;
-    public int AnimationMs { get; set; } = 160;
+    public int AnimationMs { get; set; } = 320;
+    /// <summary>Voile sombre derriere les bureaux speciaux (dim_special de Hyprland).</summary>
+    public bool DimSpecial { get; set; } = true;
+    /// <summary>La fenetre sous la souris prend le focus (follow_mouse de Hyprland).</summary>
+    public bool FocusFollowsMouse { get; set; } = true;
     public bool FocusedBorder { get; set; } = true;
     public bool RoundedCorners { get; set; } = true;
     public OpacityConfig Opacity { get; set; } = new();
@@ -245,6 +253,7 @@ public sealed class ShellConfig
             ["Win+Escape"] = "session.toggle",
             ["Win+Alt+S"] = "settings.open",
             ["Win+A"] = "controlcenter.toggle",
+            ["Win+Alt+N"] = "notifications.toggle",
             ["Win+Shift+M"] = "volume mute",
             ["Ctrl+Win+Space"] = "media playpause",
             ["Ctrl+Win+OemPlus"] = "media next",
@@ -345,6 +354,7 @@ public sealed class ShellConfig
         Bar.Workspaces = Math.Clamp(Bar.Workspaces, 1, 10);
         Border.Thickness = Math.Clamp(Border.Thickness, 0, 40);
         WindowManager.SplitRatio = Math.Clamp(WindowManager.SplitRatio, 0.1, 0.9);
+        if (WindowManager.AnimationMs == 160) WindowManager.AnimationMs = 320; // ancienne valeur par defaut
         WindowManager.Opacity.Focused = Math.Clamp(WindowManager.Opacity.Focused, 0.2, 1);
         WindowManager.Opacity.Unfocused = Math.Clamp(WindowManager.Opacity.Unfocused, 0.2, 1);
         Launcher.MaxShown = Math.Clamp(Launcher.MaxShown, 3, 15);

@@ -18,6 +18,7 @@ Chaque raccourci se change en un clic dans **Paramètres → Raccourcis** (`Win 
 | `Win` (appui seul) | `launcher.toggle` | Lanceur |
 | `Win + N` | `dashboard.toggle` | Tableau de bord |
 | `Win + A` | `controlcenter.toggle` | Réglages rapides (son, micro, Wi-Fi, mode sombre…) ; aussi en poussant la souris contre le bord droit |
+| `Win + Alt + N` | `notifications.toggle` | Centre de notifications (historique, ne pas déranger, tout effacer) |
 | `Win + Échap` | `session.toggle` | Menu d'alimentation |
 | `Win + Alt + S` | `settings.open` | Paramètres de WenexaShell |
 | `Ctrl + Win + Alt + R` | `shell.reload` | Recharger le shell |
@@ -118,7 +119,7 @@ Modificateurs : `Win`, `Ctrl`, `Shift`, `Alt`.
 
 Utilisables dans `keybinds` ou en ligne de commande avec `WenexaShell.exe msg <commande>` :
 
-`launcher.toggle`, `launcher.open [texte]`, `dashboard.toggle`, `controlcenter.toggle`, `taskbar.peek`, `session.toggle`, `settings.open [page]`,
+`launcher.toggle`, `launcher.open [texte]`, `dashboard.toggle`, `controlcenter.toggle`, `notifications.toggle`, `notifications.clear`, `notifications.dnd`, `taskbar.peek`, `session.toggle`, `settings.open [page]`,
 `window.close`, `window.float`, `window.fullscreen`, `window.center`, `window.focus <dir>`, `window.move <dir>`,
 `window.toWorkspace N`, `window.toWorkspaceSilent N`, `window.toSpecial <nom>`, `special.toggle <nom>`,
 `workspace.go N`, `workspace.next`, `workspace.prev`, `layout.toggle`, `layout.ratio <delta>`,

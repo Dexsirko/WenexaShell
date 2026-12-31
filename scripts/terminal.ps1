@@ -64,6 +64,12 @@ function Get-TerminalSettings {
     ) | Where-Object { Test-Path $_ }
 }
 
+function Set-Prop($obj, [string]$name, $value) {
+    if ($null -eq $value) { if ($obj.PSObject.Properties[$name]) { $obj.PSObject.Properties.Remove($name) }; return }
+    if ($obj.PSObject.Properties[$name]) { $obj.$name = $value } else { $obj | Add-Member -NotePropertyName $name -NotePropertyValue $value }
+}
+
+# Police, marges, transparence floutee et curseur fin (foot de Caelestia : JetBrains Mono 12, pad 25, alpha 0.78)
 function Set-TerminalFont([string]$face) {
     foreach ($file in Get-TerminalSettings) {
         try {
@@ -72,13 +78,24 @@ function Set-TerminalFont([string]$face) {
             if ($json.profiles -is [array]) { continue }
             if (-not $json.profiles.defaults) { $json.profiles | Add-Member -NotePropertyName defaults -NotePropertyValue ([pscustomobject]@{}) }
             $d = $json.profiles.defaults
-            if ($face) {
-                $fontObj = [pscustomobject]@{ face = $face; size = 11 }
-                if ($d.PSObject.Properties['font']) { $d.font = $fontObj } else { $d | Add-Member -NotePropertyName font -NotePropertyValue $fontObj }
+            $on = [bool]$face
+            Set-Prop $d 'font' $(if ($on) { [pscustomobject]@{ face = $face; size = 12 } } else { $null })
+            Set-Prop $d 'padding' $(if ($on) { '25' } else { $null })
+            Set-Prop $d 'opacity' $(if ($on) { 78 } else { $null })
+            Set-Prop $d 'useAcrylic' $(if ($on) { $true } else { $null })
+            Set-Prop $d 'cursorShape' $(if ($on) { 'bar' } else { $null })
+            Set-Prop $d 'scrollbarState' $(if ($on) { 'hidden' } else { $null })
+            # pas de texte "Windows PowerShell / Copyright" au demarrage
+            foreach ($p in @($json.profiles.list)) {
+                if ($p.guid -eq '{61c54bbd-c2c6-5271-96e7-009a87ff44bf}') {
+                    $exe = '%SystemRoot%\System32\WindowsPowerShell\v1.0\powershell.exe'
+                    Set-Prop $p 'commandline' $(if ($on) { "$exe -NoLogo" } else { $exe })
+                }
             }
-            elseif ($d.PSObject.Properties['font']) { $d.PSObject.Properties.Remove('font') }
+            Set-Prop $json 'alwaysShowTabs' $(if ($on) { $false } else { $null })
+            Set-Prop $json 'showTabsInTitlebar' $(if ($on) { $true } else { $null })
             $json | ConvertTo-Json -Depth 32 | Set-Content -Path $file -Encoding UTF8
-            Ok "Police de Windows Terminal : $(if ($face) { $face } else { 'par defaut' })"
+            Ok "Windows Terminal : $(if ($on) { "$face 12, marges, transparence floutee, curseur fin" } else { 'apparence par defaut' })"
         }
         catch { Warn "Windows Terminal ($file) : $($_.Exception.Message)" }
     }
@@ -94,6 +111,8 @@ if ($Uninstall) {
     $toml = Join-Path $HOME '.config\starship.toml'
     if ((Test-Path $toml) -and (Get-Content $toml -Raw).Contains('WenexaShell')) { Remove-Item $toml -Force; Ok 'starship.toml retire' }
     Set-TerminalFont ''
+    $ffc = Join-Path $HOME '.config\fastfetch\config.jsonc'
+    if (Test-Path $ffc) { Remove-Item $ffc -Force; Ok 'config fastfetch retiree' }
     $saved = Join-Path $env:LOCALAPPDATA 'WenexaShell\backup\executionpolicy.txt'
     if (Test-Path $saved) {
         $old = (Get-Content $saved -Raw).Trim()
@@ -120,14 +139,15 @@ if (-not $NoInstall) {
 # 2. starship.toml aux couleurs du theme
 $cfgDir = Join-Path $HOME '.config'
 New-Item -ItemType Directory -Force -Path $cfgDir | Out-Null
-# glyphes Nerd Font (ecrits par code pour que le script reste en ASCII)
-$L = [string][char]0xE0B6; $R = [string][char]0xE0B4; $W = [string][char]0xE62A; $G = [string][char]0xF418; $C = [string][char]0xF017
+# glyphes (ecrits par code pour que le script reste en ASCII) : invite sur deux lignes facon Caelestia
+$Home_ = [string][char]0x2302; $Tri = [string][char]0x25B3; $Ok_ = [string][char]0x25CE; $Ko = [string][char]0x25CB
+$W = [string][char]0xE62A; $C = [string][char]0xF017; $Arrow = [string][char]0x276F
 $toml = @"
-# WenexaShell : invite Starship aux couleurs du theme
+# WenexaShell : invite Starship facon Caelestia, aux couleurs du theme
 "`$schema" = 'https://starship.rs/config-schema.json'
 add_newline = true
 format = """
-[$L](fg:primary)[ `$os ](bg:primary fg:surface)[$R](fg:primary bg:secondary)`$directory[$R](fg:secondary bg:tertiary)`$git_branch`$git_status[$R](fg:tertiary)`$fill`$cmd_duration`$time
+[$W](fg:primary) `$directory`$git_branch`$git_status`$fill`$cmd_duration`$time
 `$character"""
 palette = 'wenexa'
 
@@ -139,47 +159,75 @@ surface = '$Surface'
 text = '$OnSurface'
 error = '$ErrorColor'
 
-[os]
-disabled = false
-style = 'bg:primary fg:surface'
-[os.symbols]
-Windows = '$W'
-
 [directory]
-style = 'bg:secondary fg:surface bold'
-format = '[ `$path ](`$style)'
-truncation_length = 3
+style = 'bold fg:secondary'
+format = '[`$path](`$style)[`$read_only](fg:error) '
+truncation_length = 2
 truncation_symbol = '.../'
+home_symbol = '$Home_'
+read_only = ' ro'
 
 [git_branch]
-symbol = '$G'
-style = 'bg:tertiary fg:surface'
-format = '[ `$symbol `$branch ](`$style)'
+symbol = '$Tri '
+style = 'fg:tertiary'
+format = '[`$symbol`$branch](`$style) '
 
 [git_status]
-style = 'bg:tertiary fg:surface'
-format = '[`$all_status`$ahead_behind ](`$style)'
+style = 'fg:tertiary'
+format = '[`$all_status`$ahead_behind](`$style) '
 
 [fill]
 symbol = ' '
 
 [cmd_duration]
 min_time = 1500
-style = 'fg:tertiary'
-format = '[ `$duration ](`$style)'
+style = 'italic fg:tertiary'
+format = '[`$duration ](`$style)'
 
 [time]
 disabled = false
-time_format = '%H:%M'
+time_format = '%R'
 style = 'fg:primary'
-format = '[ $C `$time](`$style)'
+format = '[$C `$time](`$style)'
 
 [character]
-success_symbol = '[>](bold fg:primary)'
-error_symbol = '[>](bold fg:error)'
+success_symbol = '[$Ok_ $Arrow](bold italic fg:primary)'
+error_symbol = '[$Ko $Arrow](italic fg:error)'
 "@
-Set-Content -Path (Join-Path $cfgDir 'starship.toml') -Value $toml -Encoding UTF8
+[IO.File]::WriteAllText((Join-Path $cfgDir 'starship.toml'), $toml, (New-Object Text.UTF8Encoding $false))
 Ok 'starship.toml ecrit'
+
+# 2b. fastfetch : tableau encadre sans logo (comme Caelestia)
+$ffDir = Join-Path $cfgDir 'fastfetch'
+New-Item -ItemType Directory -Force -Path $ffDir | Out-Null
+$tl = [string][char]0x256D; $tr = [string][char]0x256E; $bl = [string][char]0x2570; $br = [string][char]0x256F
+$h = [string][char]0x2500; $v = [string][char]0x2502; $line = $h * 40
+function Row([string]$type, [string]$key, [string]$glyph) {
+    $g = [string][char][Convert]::ToInt32($glyph, 16)
+    return "    { `"type`": `"$type`", `"key`": `"$v  $g  $key`", `"keyColor`": `"magenta`" }"
+}
+$rows = @(
+    (Row 'title' 'user' 'F007'), (Row 'host' 'host' 'F108'), (Row 'os' 'os' 'E62A'), (Row 'kernel' 'kernel' 'F013'),
+    (Row 'uptime' 'uptime' 'F017'), (Row 'shell' 'shell' 'F120'), (Row 'terminal' 'term' 'F489'), (Row 'cpu' 'cpu' 'F2DB'),
+    (Row 'memory' 'mem' 'EFC5'), (Row 'packages' 'pkgs' 'F487')
+) -join ",`r`n"
+$ffJson = @"
+{
+  "`$schema": "https://github.com/fastfetch-cli/fastfetch/raw/dev/doc/json_schema.json",
+  "logo": { "type": "none" },
+  "display": { "separator": "  ", "key": { "width": 18 }, "color": { "keys": "magenta", "title": "blue" } },
+  "modules": [
+    { "type": "custom", "format": "$tl$line$tr" },
+$rows,
+    { "type": "custom", "format": "$bl$line$br" },
+    { "type": "colors", "symbol": "circle", "paddingLeft": 2 }
+  ]
+}
+"@
+# fastfetch refuse le BOM UTF-8 que Set-Content ajoute sous PowerShell 5.1
+[IO.File]::WriteAllText((Join-Path $ffDir 'config.jsonc'), $ffJson, (New-Object Text.UTF8Encoding $false))
+Ok 'fastfetch configure'
+
 
 # 3. profil PowerShell
 $fetch = if ($NoFetch) { '' } else { "if (Get-Command fastfetch -ErrorAction SilentlyContinue) { fastfetch }" }

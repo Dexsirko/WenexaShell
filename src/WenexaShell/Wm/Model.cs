@@ -22,6 +22,8 @@ public sealed class ManagedWindow
     public bool CaptionSet { get; set; }
     public bool BackdropSet { get; set; }
     public int DriftFixes { get; set; }
+    /// <summary>Nouvelle fenetre : elle apparait en grandissant et en fondu a sa place.</summary>
+    public bool PopIn { get; set; }
     /// <summary>Passee en flottante toute seule (trop grande pour sa tuile).</summary>
     public bool AutoFloated { get; set; }
     public DateTime ManagedAt { get; init; } = DateTime.UtcNow;
@@ -38,7 +40,11 @@ public sealed class Workspace
     public string? Special { get; }
     public bool IsSpecial => Special != null;
     public List<ManagedWindow> Windows { get; } = [];
-    public ManagedWindow? Focused { get; set; }
+    private ManagedWindow? _focused;
+    public ManagedWindow? Focused { get => _focused; set { if (value != _focused) { PreviousFocus = _focused; _focused = value; } } }
+    /// <summary>Fenetre qui avait le focus juste avant (une nouvelle fenetre coupe celle-ci, comme Hyprland).</summary>
+    public ManagedWindow? PreviousFocus { get; private set; }
+    public DwindleNode? Tree { get; set; }
     public ManagedWindow? Fullscreen { get; set; }
     public MonitorState? Monitor { get; set; }
     public string Layout { get; set; }

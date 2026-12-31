@@ -21,8 +21,22 @@ public static partial class ThemeSync
     private static bool _spicetifyApplied;
     private static string BackupFile => Path.Combine(Paths.DataDir, "backup", "accent.json");
 
+    /// <summary>Message a montrer a l'utilisateur (titre, texte).</summary>
+    public static event Action<string, string>? Message;
+    private static void Say(string title, string? text) { if (!string.IsNullOrEmpty(text)) Message?.Invoke(title, text); }
+    private static readonly DispatcherTimer Updates = new() { Interval = TimeSpan.FromMinutes(3) };
+
     public static void Start()
     {
+        // Spotify / Discord se mettent a jour et perdent nos couleurs : on les remet
+        Updates.Tick += (_, _) =>
+        {
+            var ig = App.Config.Integrations;
+            if (!ig.Spotify && !ig.Discord) return;
+            var pal = Theme.Current;
+            Task.Run(() => { try { AppSkins.EnsureAfterUpdate(pal, ig.Spotify, ig.Discord); } catch (Exception ex) { Log.Error("Themes Spotify/Discord", ex); } });
+        };
+        Updates.Start();
         Debounce.Tick += (_, _) => { Debounce.Stop(); Run(); };
         Theme.Changed += _ => { Debounce.Stop(); Debounce.Start(); };
         Debounce.Start();
@@ -42,8 +56,9 @@ public static partial class ThemeSync
             void Step(string name, Action a) { try { a(); } catch (Exception ex) { Log.Error("Theme " + name, ex); } }
             if (ig.WindowsAccent) Step("Windows", () => ApplyWindows(p, dark)); else Step("Windows (retour)", RestoreWindows);
             if (ig.Terminal) Step("Terminal", () => ApplyTerminal(p));
-            if (ig.Spotify) Step("Spotify", () => ApplySpotify(p));
-            if (ig.Discord) Step("Discord", () => ApplyDiscord(p));
+            // sans outil externe : WenexaShell ajoute lui-meme sa feuille de style a Spotify et a Discord
+            if (ig.Spotify) Step("Spotify", () => Say("Spotify", AppSkins.ApplySpotify(p)));
+            if (ig.Discord) Step("Discord", () => { ApplyDiscord(p); Say("Discord", AppSkins.ApplyDiscord(p)); });
             if (ig.VsCode) Step("VS Code", () => ApplyVsCode(p, dark));
             if (ig.JetBrains) Step("JetBrains", () => ApplyJetBrains(p, dark));
             if (ig.Explorer && !ig.WindowsAccent) Step("Explorateur", () => ApplyAppsMode(dark));
@@ -191,7 +206,22 @@ public static partial class ThemeSync
             var schemes = root["schemes"] as JsonArray ?? new JsonArray();
             root["schemes"] = schemes;
             var old = schemes.FirstOrDefault(s => s?["name"]?.GetValue<string>() == "Wenexa");
-            if (old != null && old.ToJsonString() == scheme.ToJsonString()) continue;
+            // theme de la fenetre (barre d'onglets) aux couleurs du shell
+            var wtTheme = new JsonObject
+            {
+                ["name"] = "Wenexa",
+                ["tab"] = new JsonObject { ["background"] = H(p.Surface) + "00", ["unfocusedBackground"] = H(p.Surface) + "00", ["showCloseButton"] = "hover" },
+                ["tabRow"] = new JsonObject { ["background"] = H(p.Surface) + "C7", ["unfocusedBackground"] = H(p.Surface) + "C7" },
+                ["window"] = new JsonObject { ["applicationTheme"] = Theme.Dark ? "dark" : "light", ["useMica"] = false },
+            };
+            var themes = root["themes"] as JsonArray ?? new JsonArray();
+            root["themes"] = themes;
+            var oldTheme = themes.FirstOrDefault(t => t?["name"]?.GetValue<string>() == "Wenexa");
+            bool themeSame = oldTheme != null && oldTheme.ToJsonString() == wtTheme.ToJsonString() && root["theme"]?.GetValue<string>() == "Wenexa";
+            if (old != null && old.ToJsonString() == scheme.ToJsonString() && themeSame) continue;
+            if (oldTheme != null) themes.Remove(oldTheme);
+            themes.Add(wtTheme);
+            root["theme"] = "Wenexa";
             if (old != null) schemes.Remove(old);
             schemes.Add(scheme);
             if (root["profiles"] is JsonObject profiles)

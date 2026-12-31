@@ -45,6 +45,8 @@ public sealed class WindowManager : IDisposable
         // ou en sortant de la reduction : on les remet dans leur tuile
         _drift.Tick += (_, _) => FixDrift();
         _drift.Start();
+        _follow.Tick += (_, _) => FollowMouse();
+        _follow.Start();
         for (int i = 1; i <= 10; i++) Workspaces.Add(new Workspace(i, cfg.WindowManager.Layout, cfg.WindowManager.SplitRatio));
         SetMonitors(monitors);
         ApplyConfig(cfg);
@@ -250,6 +252,7 @@ public sealed class WindowManager : IDisposable
             if (initial || mon == null) Hide(w);
             else ShowSpecial(special, CurrentMonitor() ?? mon);
         }
+        if (!initial && _anim.Enabled && special == null) w.PopIn = true;
         Decorate(w);
         if (!initial) { RequestRetile(); Changed?.Invoke(); }
         return true;
@@ -313,8 +316,16 @@ public sealed class WindowManager : IDisposable
         }
         var area = AreaFor(ws, mon);
         var tiles = ws.Tiled.ToList();
-        var rects = Layouts.Compute(ws.Layout, area, tiles.Count, ws.Ratio, _cfg.WindowManager.GapsIn);
-        for (int i = 0; i < tiles.Count; i++) Place(tiles[i], rects[i], animate: true, adjustFrame: true);
+        if (ws.Layout.Equals("master", StringComparison.OrdinalIgnoreCase))
+        {
+            var rects = Layouts.Compute(ws.Layout, area, tiles.Count, ws.Ratio, _cfg.WindowManager.GapsIn);
+            for (int i = 0; i < tiles.Count; i++) Place(tiles[i], rects[i], animate: true, adjustFrame: true);
+        }
+        else
+        {
+            var map = Dwindle.Layout(ws, tiles, area, _cfg.WindowManager.GapsIn);
+            foreach (var (w, r) in map) Place(w, r, animate: true, adjustFrame: true);
+        }
         if (tiles.Count > 0) { _sizeCheck.Stop(); _sizeCheck.Start(); }
     }
 
@@ -333,8 +344,47 @@ public sealed class WindowManager : IDisposable
     /// </summary>
     private readonly DispatcherTimer _drift = new() { Interval = TimeSpan.FromMilliseconds(600) };
 
+    private readonly DispatcherTimer _follow = new() { Interval = TimeSpan.FromMilliseconds(90) };
+    private IntPtr _hoverWin;
+    private int _hoverTicks;
+    private Native.POINT _lastCursor;
+
+    /// <summary>follow_mouse de Hyprland : la fenetre sous la souris prend le focus apres un court arret.</summary>
+    private void FollowMouse()
+    {
+        if (!_cfg.WindowManager.FocusFollowsMouse || _dragging != IntPtr.Zero || _md != null) return;
+        if (Native.GetAsyncKeyState(0x01) < 0 || Native.GetAsyncKeyState(0x02) < 0 || Native.GetAsyncKeyState(0x04) < 0) { _hoverTicks = 0; return; }
+        Native.GetCursorPos(out var p);
+        bool moved = p.X != _lastCursor.X || p.Y != _lastCursor.Y;
+        _lastCursor = p;
+        var under = Native.GetAncestor(Native.WindowFromPoint(p), Native.GA_ROOT);
+        if (under != _hoverWin) { _hoverWin = under; _hoverTicks = 0; return; }
+        if (moved && _hoverTicks == 0) return;
+        if (++_hoverTicks != 2) return;
+        if (!_windows.TryGetValue(under, out var w) || w == Focused || w.Workspace?.IsVisible != true) return;
+        // un menu ou une fenetre non geree est au premier plan (menu contextuel, dialogue) : on ne vole pas le focus
+        var fg = Native.GetForegroundWindow();
+        if (fg != IntPtr.Zero && !_windows.ContainsKey(fg) && Native.ProcessId(fg) != _myPid && Native.IsWindowVisible(fg)) return;
+        // le bureau special est ouvert : survoler le bureau dessous ne doit pas le fermer
+        if (!w.Workspace.IsSpecial && w.Workspace.Monitor?.Special != null) return;
+        FocusWindow(w);
+    }
+
+    private SpecialDim? _dim;
+
+    private SpecialDim CreateDim()
+    {
+        var d = new SpecialDim();
+        d.Clicked += () => { foreach (var m in Monitors) if (m.Special != null) HideSpecial(m); };
+        return d;
+    }
+
+    private DwindleNode? _mdNode;
+    private double _mdSign = 1;
+
     private void FixDrift()
     {
+        KeepAlpha();
         if (_dragging != IntPtr.Zero || _md != null || Native.GetAsyncKeyState(0x01) < 0) return;
         foreach (var m in Monitors)
             foreach (var ws in new[] { m.Active, m.Special })
@@ -354,6 +404,26 @@ public sealed class WindowManager : IDisposable
                     Place(w, t, animate: false, adjustFrame: true);
                 }
             }
+    }
+
+    /// <summary>
+    /// Chromium / Electron (Brave, Discord, Spotify, VS Code) retirent ou remettent a 255 la transparence
+    /// qu'on pose sur leurs fenetres (redimensionnement, plein ecran, changement d'onglet) : on la repose.
+    /// </summary>
+    private void KeepAlpha()
+    {
+        if (!_cfg.WindowManager.Opacity.Enabled) return;
+        foreach (var w in _windows.Values.ToList())
+        {
+            if (w.Alpha == 255 || w.LayeredByApp || _anim.IsAnimating(w.Handle) || !Native.IsWindow(w.Handle) || !Native.IsWindowVisible(w.Handle)) continue;
+            long ex = Native.ExStyle(w.Handle);
+            bool lost = (ex & Native.WS_EX_LAYERED) == 0
+                        || !Native.GetLayeredWindowAttributes(w.Handle, out _, out byte a, out uint flags) || (flags & Native.LWA_ALPHA) == 0 || a != w.Alpha;
+            if (!lost) continue;
+            w.Alpha = 255;
+            w.WeMadeLayered = (ex & Native.WS_EX_LAYERED) != 0 && w.WeMadeLayered;
+            Decorate(w);
+        }
     }
 
     private void CheckSizes()
@@ -397,6 +467,19 @@ public sealed class WindowManager : IDisposable
         }
         if (!w.LastTarget.Equals(target)) w.DriftFixes = 0;
         w.LastTarget = target;
+        if (w.PopIn && animate && _anim.Enabled)
+        {
+            // comme Hyprland : la nouvelle fenetre grandit depuis 85 % de sa taille, en fondu
+            w.PopIn = false;
+            int sx = raw.Width * 15 / 200, sy = raw.Height * 15 / 200;
+            var from = new Native.RECT(raw.Left + sx, raw.Top + sy, raw.Right - sx, raw.Bottom - sy);
+            bool fade = PrepareFade(w);
+            byte final = TargetAlpha(w);
+            _anim.MoveTo(h, from, from, false);
+            _anim.MoveTo(h, from, raw, true, WindowAnimator.Kind.In, fade ? (byte)0 : null, fade ? final : null,
+                () => { if (fade) { w.Alpha = 0; Decorate(w); } }, 1.25);
+            return;
+        }
         if (wr.Equals(raw)) return;
         _anim.MoveTo(h, wr, raw, animate);
     }
@@ -489,6 +572,30 @@ public sealed class WindowManager : IDisposable
         w.Alpha = alpha;
     }
 
+    /// <summary>Transparence voulue pour cette fenetre (regles d'opacite).</summary>
+    private byte TargetAlpha(ManagedWindow w)
+    {
+        var op = _cfg.WindowManager.Opacity;
+        bool excluded = !op.Enabled || w.Workspace?.Fullscreen == w || WindowRules.Matches(op.Exclude, w.Process, w.ClassName, "")
+                        || WindowRules.NoAlphaClasses.Contains(w.ClassName) || WindowRules.NoAlphaProcesses.Contains(w.Process);
+        return excluded ? (byte)255 : (byte)Math.Round(255 * (Focused == w ? op.Focused : op.Unfocused));
+    }
+
+    /// <summary>Rend la fenetre capable d'un fondu (WS_EX_LAYERED) ; faux si l'appli ne le supporte pas.</summary>
+    private bool PrepareFade(ManagedWindow w)
+    {
+        if (w.LayeredByApp || WindowRules.NoAlphaClasses.Contains(w.ClassName) || WindowRules.NoAlphaProcesses.Contains(w.Process)) return false;
+        long ex = Native.ExStyle(w.Handle);
+        if ((ex & Native.WS_EX_NOREDIRECTIONBITMAP) != 0 && (ex & Native.WS_EX_LAYERED) == 0) return false;
+        if ((ex & Native.WS_EX_LAYERED) == 0)
+        {
+            Native.SetWindowLongPtr(w.Handle, Native.GWL_EXSTYLE, new IntPtr(ex | Native.WS_EX_LAYERED));
+            w.WeMadeLayered = true;
+            Remember(SafetyState.Current.Layered, w.Handle);
+        }
+        return true;
+    }
+
     private static void ResetCaption(ManagedWindow w)
     {
         uint d = Native.DWMWA_COLOR_DEFAULT;
@@ -568,8 +675,43 @@ public sealed class WindowManager : IDisposable
         if (mon.Active != target)
         {
             var old = mon.Active;
-            foreach (var w in target.Windows) Show(w);
-            if (old != null) { foreach (var w in old.Windows) Hide(w); old.Monitor = null; }
+            bool slide = _anim.Enabled && old != null && _cfg.WindowManager.Animations;
+            // glissement horizontal comme Hyprland : le nouveau bureau arrive du cote de son numero
+            int dir = old != null && target.Id < old.Id ? -1 : 1;
+            int shift = mon.Bounds.Width * dir;
+            foreach (var w in target.Windows)
+            {
+                if (slide && w.LastTarget is { } lt && !w.Floating)
+                {
+                    var vr = Native.VisibleRect(w.Handle);
+                    Native.GetWindowRect(w.Handle, out var wr0);
+                    int dl = vr.Left - wr0.Left, dt = vr.Top - wr0.Top, dr = wr0.Right - vr.Right, db = wr0.Bottom - vr.Bottom;
+                    var off = new Native.RECT(lt.Left - dl + shift, lt.Top - dt, lt.Right + dr + shift, lt.Bottom + db);
+                    _anim.MoveTo(w.Handle, off, off, false);
+                }
+                Show(w);
+            }
+            if (old != null)
+            {
+                foreach (var w in old.Windows)
+                {
+                    if (slide && !w.Floating && Native.IsWindowVisible(w.Handle))
+                    {
+                        Native.GetWindowRect(w.Handle, out var wr);
+                        var to = new Native.RECT(wr.Left - shift, wr.Top, wr.Right - shift, wr.Bottom);
+                        var ww = w;
+                        _anim.MoveTo(w.Handle, wr, to, true, WindowAnimator.Kind.Move, done: () =>
+                        {
+                            // revenu entre-temps ? on ne cache pas
+                            if (ww.Workspace?.IsVisible == true) return;
+                            Hide(ww);
+                            if (ww.LastTarget is { } back) { Native.GetWindowRect(ww.Handle, out var cur); Place(ww, back, false, true); }
+                        });
+                    }
+                    else Hide(w);
+                }
+                old.Monitor = null;
+            }
             mon.Active = target;
             target.Monitor = mon;
             Layout(target, mon);
@@ -652,7 +794,8 @@ public sealed class WindowManager : IDisposable
     public void AdjustRatio(double delta)
     {
         if (CurrentMonitor()?.Active is not { } ws) return;
-        ws.Ratio = Math.Clamp(ws.Ratio + delta, 0.15, 0.85);
+        if (ws.Layout != "master" && Focused is { } f && f.Workspace == ws) Dwindle.Resize(ws, f, delta);
+        else ws.Ratio = Math.Clamp(ws.Ratio + delta, 0.15, 0.85);
         RequestRetile();
     }
 
@@ -706,6 +849,7 @@ public sealed class WindowManager : IDisposable
         int i = ws.Windows.IndexOf(a), j = ws.Windows.IndexOf(b);
         if (i < 0 || j < 0) return;
         (ws.Windows[i], ws.Windows[j]) = (ws.Windows[j], ws.Windows[i]);
+        Dwindle.Swap(ws, a, b);
         RequestRetile();
     }
 
@@ -809,10 +953,34 @@ public sealed class WindowManager : IDisposable
         if (mon.Special != null && mon.Special != sp) HideSpecial(mon);
         mon.Special = sp;
         sp.Monitor = mon;
+        bool slide = _anim.Enabled;
+        int up = mon.Bounds.Height * 15 / 100;
         foreach (var w in sp.Windows)
         {
-            Show(w);
+            // "slidefadevert 15%" de Caelestia : descend de 15 % en fondu
+            if (slide && w.LastTarget is { } lt)
+            {
+                var vr = Native.VisibleRect(w.Handle);
+                Native.GetWindowRect(w.Handle, out var wr0);
+                int dl = vr.Left - wr0.Left, dt = vr.Top - wr0.Top, dr = wr0.Right - vr.Right, db = wr0.Bottom - vr.Bottom;
+                var raw = new Native.RECT(lt.Left - dl, lt.Top - dt, lt.Right + dr, lt.Bottom + db);
+                var off = new Native.RECT(raw.Left, raw.Top - up, raw.Right, raw.Bottom - up);
+                bool fade = PrepareFade(w);
+                byte final = TargetAlpha(w);
+                var ww = w;
+                _anim.MoveTo(w.Handle, off, off, false);
+                if (fade) Native.SetLayeredWindowAttributes(w.Handle, 0, 0, Native.LWA_ALPHA);
+                Show(w);
+                _anim.MoveTo(w.Handle, off, raw, true, WindowAnimator.Kind.In, fade ? (byte)0 : null, fade ? final : null,
+                    () => { if (fade) { ww.Alpha = 0; Decorate(ww); } }, 1.2);
+            }
+            else Show(w);
             Native.SetWindowPos(w.Handle, Native.HWND_TOP, 0, 0, 0, 0, Native.SWP_NOMOVE | Native.SWP_NOSIZE | Native.SWP_NOACTIVATE);
+        }
+        if (_cfg.WindowManager.DimSpecial)
+        {
+            _dim ??= CreateDim();
+            _dim.ShowOn(mon.Bounds, sp.Windows.Select(x => x.Handle).ToList());
         }
         Layout(sp, mon);
         if ((sp.Focused ?? sp.Windows.FirstOrDefault()) is { } f) FocusWindow(f);
@@ -825,7 +993,25 @@ public sealed class WindowManager : IDisposable
         if (sp == null) return;
         mon.Special = null;
         sp.Monitor = null;
-        foreach (var w in sp.Windows) Hide(w);
+        _dim?.HideDim();
+        int up = mon.Bounds.Height * 15 / 100;
+        foreach (var w in sp.Windows)
+        {
+            if (_anim.Enabled && Native.IsWindowVisible(w.Handle) && PrepareFade(w))
+            {
+                Native.GetWindowRect(w.Handle, out var wr);
+                var to = new Native.RECT(wr.Left, wr.Top - up, wr.Right, wr.Bottom - up);
+                var ww = w;
+                _anim.MoveTo(w.Handle, wr, to, true, WindowAnimator.Kind.Out, ww.Alpha, 0, () =>
+                {
+                    if (ww.Workspace?.IsVisible == true) return;
+                    Hide(ww);
+                    Native.SetWindowPos(ww.Handle, IntPtr.Zero, wr.Left, wr.Top, wr.Width, wr.Height, Native.SWP_NOZORDER | Native.SWP_NOACTIVATE);
+                    ww.Alpha = 0; Decorate(ww);
+                }, 0.7);
+            }
+            else Hide(w);
+        }
         Changed?.Invoke();
     }
 
@@ -863,6 +1049,8 @@ public sealed class WindowManager : IDisposable
         if (Native.IsZoomed(w.Handle)) Native.ShowWindow(w.Handle, Native.SW_RESTORE);
         Native.GetWindowRect(w.Handle, out _mdRect);
         _mdRatio = w.Workspace?.Ratio ?? 0.5;
+        (_mdNode, _mdSign) = w.Workspace != null && w.Workspace.Layout != "master" ? Dwindle.Parent(w.Workspace, w) : (null, 1);
+        if (_mdNode != null) _mdRatio = _mdNode.Ratio;
         FocusWindow(w);
         Native.SetWindowPos(w.Handle, Native.HWND_TOP, 0, 0, 0, 0, Native.SWP_NOMOVE | Native.SWP_NOSIZE | Native.SWP_NOACTIVATE);
     }
@@ -883,9 +1071,17 @@ public sealed class WindowManager : IDisposable
             var mon = ws.Monitor!;
             var area = AreaFor(ws, mon);
             var tiles = ws.Tiled.ToList();
-            double sign = tiles.IndexOf(w) == 0 ? 1 : -1;
-            double delta = area.Width >= area.Height ? dx / (double)area.Width : dy / (double)area.Height;
-            ws.Ratio = Math.Clamp(_mdRatio + sign * delta, 0.15, 0.85);
+            if (_mdNode != null)
+            {
+                double d = _mdNode.SideBySide ? dx / (double)area.Width : dy / (double)area.Height;
+                _mdNode.Ratio = Math.Clamp(_mdRatio + _mdSign * d * 1.6, 0.15, 0.85);
+            }
+            else
+            {
+                double sign = tiles.IndexOf(w) == 0 ? 1 : -1;
+                double delta = area.Width >= area.Height ? dx / (double)area.Width : dy / (double)area.Height;
+                ws.Ratio = Math.Clamp(_mdRatio + sign * delta, 0.15, 0.85);
+            }
             bool anim = _anim.Enabled;
             _anim.Enabled = false;
             Layout(ws, mon);

@@ -31,6 +31,9 @@ public sealed class ShellHost : IDisposable
     private OsdWindow? _osd;
     private SettingsWindow? _settings;
     private ControlCenterWindow? _control;
+    private NotificationPopups? _notifPopups;
+    private NotificationCenter? _notifCenter;
+    public NotificationFeed? Notifications { get; private set; }
     private readonly Dictionary<string, TopBarWindow> _tops = new();
     private readonly DispatcherTimer _edge = new() { Interval = TimeSpan.FromMilliseconds(90) };
     private readonly DispatcherTimer _taskbarGuard = new() { Interval = TimeSpan.FromMilliseconds(250) };
@@ -38,6 +41,8 @@ public sealed class ShellHost : IDisposable
     public KeyboardHook? Keys => _keys;
     /// <summary>Derniere ecriture de shell.json par le shell lui-meme (les parametres ne se redessinent pas pour rien).</summary>
     public static DateTime LastSelfWrite { get; private set; }
+    /// <summary>shell.json vient d'etre ecrit par le shell : rechargement immediat, sans attendre la surveillance du fichier.</summary>
+    public static event Action? ConfigWritten;
     private AudioPopup? _audioPopup;
     private List<(string Process, string? Exe)>? _running;
     private DateTime _runningAt;
@@ -67,6 +72,17 @@ public sealed class ShellHost : IDisposable
         _dashboard = new DashboardWindow(this);
         _session = new SessionWindow(this);
         _control = new ControlCenterWindow(this);
+        try
+        {
+            Notifications = new NotificationFeed();
+            _notifPopups = new NotificationPopups(Notifications);
+            _notifCenter = new NotificationCenter(Notifications);
+            Notifications.Start();
+        }
+        catch (Exception ex) { Log.Error("Notifications", ex); }
+        IconPacks.Current = App.Config.Appearance.IconPack is { Length: > 0 } pack ? pack : null;
+        _ = IconPacks.WarmUpAsync();
+        IconPacks.Changed += () => Application.Current.Dispatcher.BeginInvoke(() => { foreach (var (_, bar) in _chrome.Values) bar?.BuildFavorites(); });
         if (cfg.Osd) _osd = new OsdWindow();
 
         BuildChrome();
@@ -80,6 +96,7 @@ public sealed class ShellHost : IDisposable
             Wm.Start();
         }
         Theme.Changed += p => Wm?.SetPalette(p);
+        ThemeSync.Message += (t, m) => Application.Current.Dispatcher.BeginInvoke(() => Notify(t, m));
         ThemeSync.Start();
         WallpaperEngine.ConfigChanged(); // memorise l'etat de depart
 
@@ -191,7 +208,7 @@ public sealed class ShellHost : IDisposable
         // Wallpaper Engine : un nouveau fond animé change les couleurs (thème dynamique)
         if (App.Config.Integrations.WallpaperEngine && WallpaperEngine.ConfigChanged()
             && App.Config.Appearance.Scheme.Equals("dynamic", StringComparison.OrdinalIgnoreCase))
-            Application.Current.Dispatcher.BeginInvoke(() => Theme.Apply(App.Config), DispatcherPriority.Background);
+            _ = Application.Current.Dispatcher.BeginInvoke(() => Theme.Apply(App.Config), DispatcherPriority.Background);
     }
 
     /// <summary>Gestes Win + souris (appeles depuis le crochet, ramenes sur le fil de l'interface).</summary>
@@ -258,6 +275,7 @@ public sealed class ShellHost : IDisposable
             }
             if (fs == mon.FullscreenApp) continue;
             mon.FullscreenApp = fs;
+            if (_notifPopups != null) _notifPopups.Suppressed = _monitors.Any(m => m.FullscreenApp);
             if (_chrome.TryGetValue(mon.Device, out var c))
             {
                 if (fs) { c.Border?.Hide(); c.Bar?.Hide(); }
@@ -283,7 +301,13 @@ public sealed class ShellHost : IDisposable
         try
         {
             _watcher = new FileSystemWatcher(Paths.ConfigDir, "shell.json") { NotifyFilter = NotifyFilters.LastWrite | NotifyFilters.Size | NotifyFilters.FileName };
-            FileSystemEventHandler h = (_, _) => Application.Current.Dispatcher.BeginInvoke(() => { _reloadDebounce.Stop(); _reloadDebounce.Start(); });
+            // nos propres ecritures sont deja appliquees (ConfigWritten) : on ignore leur echo
+            FileSystemEventHandler h = (_, _) => Application.Current.Dispatcher.BeginInvoke(() =>
+            {
+                if ((DateTime.UtcNow - LastSelfWrite).TotalSeconds < 1.5) return;
+                _reloadDebounce.Stop(); _reloadDebounce.Start();
+            });
+            ConfigWritten += () => Application.Current.Dispatcher.BeginInvoke(() => { _reloadDebounce.Stop(); ReloadConfig(); });
             _watcher.Changed += h;
             _watcher.Created += h;
             _watcher.EnableRaisingEvents = true;
@@ -304,6 +328,11 @@ public sealed class ShellHost : IDisposable
         bool look = J(old.Appearance) != J(cfg.Appearance) || old.Integrations.WallpaperEngine != cfg.Integrations.WallpaperEngine;
         bool chrome = look || J(old.Bar) != J(cfg.Bar) || J(old.Border) != J(cfg.Border) || J(old.TopBar) != J(cfg.TopBar) || old.Taskbar != cfg.Taskbar;
         if (look) Theme.Apply(cfg);
+        if (old.Appearance.IconPack != cfg.Appearance.IconPack)
+        {
+            IconPacks.Current = cfg.Appearance.IconPack is { Length: > 0 } ip ? ip : null;
+            foreach (var (_, bar) in _chrome.Values) bar?.BuildFavorites();
+        }
         if (old.Taskbar != cfg.Taskbar) Taskbar.Apply(cfg.Taskbar);
         if (chrome)
         {
@@ -318,6 +347,8 @@ public sealed class ShellHost : IDisposable
         _keys?.SetBinds(cfg.EffectiveKeybinds, cfg.Launcher.WinKeyOpens ? "launcher.toggle" : null);
         if (_keys != null) _keys.MouseBinds = cfg.WindowManager.MouseBinds && cfg.WindowManager.Enabled;
         if (old.Integrations.WindowsAccent && !cfg.Integrations.WindowsAccent) ThemeSync.RestoreWindows();
+        if (old.Integrations.Spotify && !cfg.Integrations.Spotify) Task.Run(AppSkins.RestoreSpotify);
+        if (old.Integrations.Discord && !cfg.Integrations.Discord) Task.Run(AppSkins.RestoreDiscord);
         if (J(old.Integrations) != J(cfg.Integrations)) ThemeSync.Run(force: true);
         if ((DateTime.UtcNow - LastSelfWrite).TotalSeconds > 2) _settings?.Refresh();
         Log.Info("Configuration rechargee");
@@ -353,6 +384,7 @@ public sealed class ShellHost : IDisposable
             }
             LastSelfWrite = DateTime.UtcNow;
             File.WriteAllText(Paths.ConfigFile, root.ToJsonString(ShellConfig.Json));
+            ConfigWritten?.Invoke();
         }
         catch (Exception ex) { Log.Error("Ecriture de shell.json", ex); }
     }
@@ -378,6 +410,9 @@ public sealed class ShellHost : IDisposable
                     if (_control != null) { _control.OpenedByHover = false; _control.Toggle(CurrentMonitor()); }
                     break;
                 case "taskbar.peek": Taskbar.Peek(12); break;
+                case "notifications.toggle": CloseOthers(_notifCenter); _notifCenter?.Toggle(CurrentMonitor()); break;
+                case "notifications.clear": Notifications?.Clear(); break;
+                case "notifications.dnd": if (Notifications != null) Notifications.DoNotDisturb = !Notifications.DoNotDisturb; break;
 
                 case "window.close": if (Wm != null) Wm.CloseFocused(); else CloseForeground(); break;
                 case "window.float": Wm?.ToggleFloat(); break;
@@ -633,7 +668,7 @@ public sealed class ShellHost : IDisposable
 
     private void CloseOthers(PanelWindow? keep)
     {
-        foreach (var p in new PanelWindow?[] { _launcher, _dashboard, _session, _control })
+        foreach (var p in new PanelWindow?[] { _launcher, _dashboard, _session, _control, _notifCenter })
             if (p != null && p != keep && p.IsOpen) p.Close(animated: false);
         if (keep != null) _audioPopup?.Close2();
     }
@@ -644,11 +679,11 @@ public sealed class ShellHost : IDisposable
         if (h != IntPtr.Zero && Native.ProcessId(h) != (uint)Environment.ProcessId) Native.PostMessage(h, Native.WM_CLOSE, IntPtr.Zero, IntPtr.Zero);
     }
 
-    private void SetWallpaper(string path)
+    private async void SetWallpaper(string path)
     {
-        if (!Wallpaper.Set(path)) { Notify("Fond d'écran", "Impossible d'appliquer " + path); return; }
+        if (!await Wallpaper.SetAnimatedAsync(path)) { Notify("Fond d'écran", "Impossible d'appliquer " + path); return; }
         if (App.Config.Appearance.Scheme.Equals("dynamic", StringComparison.OrdinalIgnoreCase))
-            Application.Current.Dispatcher.BeginInvoke(() => Theme.Apply(App.Config), DispatcherPriority.Background);
+            _ = Application.Current.Dispatcher.BeginInvoke(() => Theme.Apply(App.Config), DispatcherPriority.Background);
     }
 
     private void Restart()
@@ -692,6 +727,8 @@ public sealed class ShellHost : IDisposable
     public void Notify(string title, string text)
     {
         Log.Info($"{title} : {text}");
+        // nos propres messages passent par nos notifications (pas de bulle Windows en double)
+        if (Notifications != null) { Notifications.Post("WenexaShell", title, text, null); return; }
         _tray?.ShowBalloonTip(4000, title, text, System.Windows.Forms.ToolTipIcon.Info);
     }
 
@@ -740,6 +777,7 @@ public sealed class ShellHost : IDisposable
         Step("fenetres", () => Wm?.Dispose());
         Step("barres", () => { foreach (var (_, bar) in _chrome.Values) bar?.RemoveAppBar(); foreach (var t in _tops.Values) t.RemoveAppBar(); });
         Step("bords", () => { _edge.Stop(); _taskbarGuard.Stop(); });
+        Step("notifications", () => Notifications?.Stop());
         Step("barre des taches", Taskbar.Restore);
         Step("audio", () => Audio?.Dispose());
         Step("eveil", () => KeepAwake.Set(false));

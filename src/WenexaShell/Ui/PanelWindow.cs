@@ -151,18 +151,41 @@ public abstract class PanelWindow : ShellWindow
         Hide();
     }
 
+    private readonly RectangleGeometry _clip = new();
+
+    /// <summary>
+    /// Comme Caelestia : le panneau pousse depuis le bord de l'ecran (il se deroule), avec les courbes Material 3
+    /// (entree emphasized decelerate ~420 ms, sortie emphasized accelerate ~220 ms). Le contenu suit avec un leger decalage.
+    /// </summary>
     private void Animate(bool opening, Action? done = null)
     {
-        var size = PanelSize;
-        double dist = _anchor switch { "top" => -size.Height, "bottom" => size.Height, _ => size.Width };
-        var prop = _anchor is "top" or "bottom" ? TranslateTransform.YProperty : TranslateTransform.XProperty;
-        var anim = new DoubleAnimation(opening ? dist : 0, opening ? 0 : dist, Kit.Ms(opening ? 260 : 180))
+        _root.UpdateLayout();
+        double W = Math.Max(1, _root.ActualWidth), H = Math.Max(1, _root.ActualHeight);
+        var full = new Rect(0, 0, W, H);
+        var zero = _anchor switch
         {
-            EasingFunction = opening ? new BackEase { EasingMode = EasingMode.EaseOut, Amplitude = 0.25 } : new CubicEase { EasingMode = EasingMode.EaseIn },
+            "top" => new Rect(0, 0, W, 0),
+            "bottom" => new Rect(0, H, W, 0),
+            _ => new Rect(W, 0, 0, H),
         };
-        if (done != null) anim.Completed += (_, _) => { if (_closing) done(); };
-        _slide.BeginAnimation(prop, anim);
-        _root.BeginAnimation(OpacityProperty, new DoubleAnimation(opening ? 0.4 : 1, opening ? 1 : 0.4, Kit.Ms(opening ? 200 : 180)));
+        _root.Clip = _clip;
+        var dur = Motion.Ms(opening ? 420 : 220);
+        IEasingFunction ease = opening ? Motion.EmphasizedDecel : Motion.EmphasizedAccel;
+        var grow = new RectAnimation(opening ? zero : full, opening ? full : zero, dur) { EasingFunction = ease };
+        grow.Completed += (_, _) =>
+        {
+            if (opening && !_closing) _root.Clip = null; // plus besoin de decouper une fois ouvert
+            if (!opening && done != null && _closing) done();
+        };
+        _clip.BeginAnimation(RectangleGeometry.RectProperty, grow);
+
+        double dist = (_anchor switch { "top" => -1, "bottom" => 1, _ => 1 }) * 28;
+        var prop = _anchor is "top" or "bottom" ? TranslateTransform.YProperty : TranslateTransform.XProperty;
+        _slide.BeginAnimation(prop, new DoubleAnimation(opening ? dist : 0, opening ? 0 : dist * 0.5, dur) { EasingFunction = ease });
+        if (Body.Child is UIElement inner)
+            inner.BeginAnimation(OpacityProperty, new DoubleAnimation(opening ? 0 : 1, opening ? 1 : 0, Motion.Ms(opening ? 300 : 150))
+            { BeginTime = opening ? Motion.Ms(60) : TimeSpan.Zero });
+        if (Motion.Scale <= 0) { _root.Clip = null; if (!opening) done?.Invoke(); }
     }
 
     protected virtual void OnOpening() { }

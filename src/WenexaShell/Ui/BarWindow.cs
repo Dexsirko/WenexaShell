@@ -88,7 +88,20 @@ public sealed class BarWindow : ShellWindow
         Detach(_specialIcon);
         _specialIcon.Margin = Along(4, 2);
         _workspaces.Children.Add(_specialIcon);
-        var wsPill = new Pill { Padding = _vertical ? new Thickness(2, 6, 2, 6) : new Thickness(6, 2, 6, 2), Child = _workspaces, Margin = new Thickness(4) };
+        // capsule active qui glisse et s'etire d'un bureau a l'autre (comme Caelestia)
+        var wsLayer = new Grid();
+        _wsIndicator.SetResourceReference(Border.BackgroundProperty, "Primary");
+        _wsIndicator.HorizontalAlignment = HorizontalAlignment.Left;
+        _wsIndicator.VerticalAlignment = VerticalAlignment.Top;
+        _wsIndicator.IsHitTestVisible = false;
+        _wsIndicator.RenderTransform = _wsMove;
+        _wsIndicator.Visibility = numbers ? Visibility.Collapsed : Visibility.Visible;
+        _wsIndicatorOn = !numbers;
+        _wsLead = _wsTrail = double.NaN;
+        wsLayer.Children.Add(_workspaces);
+        wsLayer.Children.Add(_wsIndicator);
+        _workspaces.LayoutUpdated += (_, _) => { if (_wsIndicatorOn && double.IsNaN(_wsLead)) MoveWsIndicator(false); };
+        var wsPill = new Pill { Padding = _vertical ? new Thickness(2, 6, 2, 6) : new Thickness(6, 2, 6, 2), Child = wsLayer, Margin = new Thickness(4) };
         wsPill.SetResourceReference(Border.BackgroundProperty, "SurfaceContainer");
         wsPill.MouseWheel += (_, e) => _host.Command(e.Delta < 0 ? "workspace.next" : "workspace.prev");
 
@@ -195,7 +208,7 @@ public sealed class BarWindow : ShellWindow
         {
             var app = _host.Apps.Find(id);
             if (app == null) continue;
-            var img = new Image { Width = 24, Height = 24, Source = ShellIcons.ForApp(app.AppId, 32) };
+            var img = new Image { Width = 24, Height = 24, Source = IconPacks.Find(app.Name, null, app.AppId, AppIndex.ExePath(app.AppId)) ?? ShellIcons.ForApp(app.AppId, 32) };
             var dot = new Pill { Width = 4, Height = 4, Visibility = Visibility.Hidden };
             dot.SetResourceReference(Border.BackgroundProperty, "Primary");
             var stack = new StackPanel { Orientation = _vertical ? Orientation.Horizontal : Orientation.Vertical };
@@ -298,6 +311,61 @@ public sealed class BarWindow : ShellWindow
         base.OnClosed(e);
     }
 
+    private readonly Border _wsIndicator = new() { CornerRadius = new CornerRadius(5) };
+    private readonly TranslateTransform _wsMove = new();
+    private bool _wsIndicatorOn;
+    private double _wsLead = double.NaN, _wsTrail = double.NaN;
+    private int _wsShown;
+
+    /// <summary>Le bord avant de la capsule part vite, le bord arriere suit : la capsule s'etire puis se resserre.</summary>
+    private void MoveWsIndicator(bool animate)
+    {
+        int activeId = _mon.Active?.Id ?? 1;
+        if (activeId < 1 || activeId > _wsItems.Count) return;
+        var box = _wsItems[activeId - 1].Box;
+        if (box.ActualWidth <= 0 || _wsIndicator.Parent is not Grid layer) return;
+        Point p;
+        try { p = box.TranslatePoint(new Point(0, 0), layer); } catch { return; }
+        const double len = 26, thick = 10;
+        double start = _vertical ? p.Y : p.X;
+        // la boite active grandit pendant l'animation : on vise sa taille finale centree sur son centre
+        double centre = start + (_vertical ? box.ActualHeight : box.ActualWidth) / 2;
+        double a = centre - len / 2, b = centre + len / 2;
+        double cross = (_vertical ? p.X + box.ActualWidth / 2 : p.Y + box.ActualHeight / 2) - thick / 2;
+        if (_vertical) { _wsIndicator.Width = thick; _wsMove.X = cross; } else { _wsIndicator.Height = thick; _wsMove.Y = cross; }
+        if (!animate || double.IsNaN(_wsLead) || Motion.Scale <= 0)
+        {
+            _wsLead = a; _wsTrail = b;
+            ApplyWs(a, b);
+            return;
+        }
+        double fromA = _wsLead, fromB = _wsTrail;
+        bool forward = a > fromA;
+        _wsLead = a; _wsTrail = b;
+        var t0 = DateTime.Now;
+        double fast = 260 * Motion.Scale, slow = 460 * Motion.Scale;
+        int token = ++_wsShown;
+        void Step(object? s, EventArgs e)
+        {
+            if (token != _wsShown) { CompositionTarget.Rendering -= Step; return; }
+            double ms = (DateTime.Now - t0).TotalMilliseconds;
+            double tf = Math.Min(1, ms / fast), ts = Math.Min(1, ms / slow);
+            double ef = Motion.EmphasizedDecel.Ease(tf), es = Motion.EmphasizedDecel.Ease(ts);
+            // en avancant, le bord droit mene ; en reculant, le bord gauche mene
+            double ca = fromA + (a - fromA) * (forward ? es : ef);
+            double cb = fromB + (b - fromB) * (forward ? ef : es);
+            ApplyWs(ca, cb);
+            if (ts >= 1) CompositionTarget.Rendering -= Step;
+        }
+        CompositionTarget.Rendering += Step;
+    }
+
+    private void ApplyWs(double a, double b)
+    {
+        if (_vertical) { _wsMove.Y = a; _wsIndicator.Height = Math.Max(10, b - a); }
+        else { _wsMove.X = a; _wsIndicator.Width = Math.Max(10, b - a); }
+    }
+
     public void UpdateWorkspaces()
     {
         var wm = _host.Wm;
@@ -317,13 +385,25 @@ public sealed class BarWindow : ShellWindow
             }
             double len = isActive ? 26 : occupied ? 10 : 8;
             double thick = isActive || occupied ? 10 : 8;
-            box.SetResourceReference(Border.BackgroundProperty, isActive ? "Primary" : occupied ? "OnSurfaceVariant" : "SurfaceHighest");
+            // la couleur de l'actif vient de la capsule qui glisse par-dessus
+            box.SetResourceReference(Border.BackgroundProperty, occupied || isActive ? "OnSurfaceVariant" : "SurfaceHighest");
             var prop = _vertical ? HeightProperty : WidthProperty;
             if (_vertical) box.Width = thick; else box.Height = thick;
-            double cur = _vertical ? box.Height : box.Width;
-            double from = double.IsNaN(cur) ? len : cur;
-            box.BeginAnimation(prop, new DoubleAnimation(from, len, Kit.Ms(220)) { EasingFunction = Kit.EaseOut });
+            if (_wsIndicatorOn)
+            {
+                // taille posee tout de suite : c'est la capsule qui fait le mouvement
+                box.BeginAnimation(prop, null);
+                box.SetValue(prop, len);
+            }
+            else
+            {
+                double cur = _vertical ? box.Height : box.Width;
+                double from = double.IsNaN(cur) ? len : cur;
+                box.BeginAnimation(prop, new DoubleAnimation(from, len, Kit.Ms(220)) { EasingFunction = Kit.EaseOut });
+            }
         }
+
+        if (_wsIndicatorOn) Dispatcher.BeginInvoke(() => MoveWsIndicator(true), System.Windows.Threading.DispatcherPriority.Loaded);
 
         string? special = _mon.Special?.Special;
         _specialIcon.Visibility = special != null ? Visibility.Visible : Visibility.Collapsed;
@@ -337,7 +417,7 @@ public sealed class BarWindow : ShellWindow
         if (f != null && f.Workspace?.Monitor == _mon)
         {
             _activeTitle.Text = f.Title;
-            _activeIcon.Source = f.ExePath != null ? ShellIcons.ForFile(f.ExePath, 32) : null;
+            _activeIcon.Source = IconPacks.Find(null, f.Process, null, f.ExePath) ?? (f.ExePath != null ? ShellIcons.ForFile(f.ExePath, 32) : null);
             _activeBox.ToolTip = f.Title;
         }
         else if (wm == null || _mon.Active?.Windows.Count == 0)

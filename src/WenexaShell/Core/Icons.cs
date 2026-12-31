@@ -17,6 +17,6 @@ public static class Icons
         Extension = "\ue87b", Info = "\ue88e", Speaker = "\ue32d", Headphones = "\uf01f", Check = "\ue5ca", Equalizer = "\ue1b8",
         Brush = "\ue3ae", Add = "\ue145", Remove = "\ue15b", OpenNew = "\ue89e", Quilt = "\ue8f1", Layers = "\ue53b",
         Forum = "\ue0bf", QueueMusic = "\ue03d", Mouse = "\ue323", Mosaic = "\ue660", Code = "\ue86f", Save = "\ue161",
-        Edit = "\ue3c9", Bluetooth = "\ue1a7", Mic = "\ue029", Brightness = "\ue1ac", Dock = "\ue30e", BellOff = "\ue7f6", South = "\uf1e3", North = "\uf1e1", Night = "\uea46", Screenshot = "\uf056", FolderOpen = "\ue2c8", Web = "\ue051", Workspaces = "\ue1a0", Sidebar = "\uf114", BorderOuter = "\ue233", Opacity = "\ue91c",
+        Edit = "\ue3c9", Bluetooth = "\ue1a7", Mic = "\ue029", Brightness = "\ue1ac", Dock = "\ue30e", BellOff = "\ue7f6", South = "\uf1e3", North = "\uf1e1", Night = "\uea46", Screenshot = "\uf056", FolderOpen = "\ue2c8", Web = "\ue051", Download = "\ue2c4", ArrowDown = "\ue5db", ArrowUp = "\ue5d8", Workspaces = "\ue1a0", Sidebar = "\uf114", BorderOuter = "\ue233", Opacity = "\ue91c",
         Delete = "\ue872", Game = "\ue338";
 }

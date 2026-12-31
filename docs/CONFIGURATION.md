@@ -8,7 +8,9 @@ Une clé absente garde sa valeur par défaut.
 
 | Clé | Défaut | Description |
 |---|---|---|
-| `scheme` | `"dynamic"` | `dynamic` (couleurs du fond d'écran), `mocha`, `nord`, `gruvbox`, `rosepine`, `tokyonight` |
+| `scheme` | `"dynamic"` | `dynamic` (couleurs du fond d'écran) ou un des 23 thèmes : `caelestia`, `mocha`, `macchiato`, `frappe`, `latte`, `nord`, `gruvbox`, `gruvbox-light`, `rosepine`, `rosepine-moon`, `rosepine-dawn`, `tokyonight`, `tokyonight-storm`, `dracula`, `everforest`, `kanagawa`, `onedark`, `solarized`, `solarized-light`, `ayu`, `oxocarbon`, `material`, `monochrome` |
+| `variant` | `"tonalspot"` | Style des couleurs dynamiques (comme Material You) : `tonalspot`, `vibrant`, `expressive`, `fidelity`, `rainbow`, `neutral`, `monochrome` |
+| `iconPack` | `""` | Pack d'icônes des applis (dossier dans `%APPDATA%\WenexaShell\icons`) ; vide = icônes de Windows |
 | `mode` | `"dark"` | `dark` ou `light` |
 | `rounding` | `20` | Arrondi des panneaux |
 | `transparency` | `1.0` | Opacité de la barre et des panneaux (0.5 à 1) |
@@ -42,13 +44,15 @@ Une clé absente garde sa valeur par défaut.
 |---|---|---|
 | `enabled` | `true` | Fenêtres en tuiles (changer cette valeur relance le shell) |
 | `layout` | `"dwindle"` | `dwindle` ou `master` |
-| `gapsIn` / `gapsOut` | `6` / `10` | Espace entre les fenêtres / autour |
+| `gapsIn` / `gapsOut` | `5` / `10` | Espace entre les fenêtres / autour (valeurs de Caelestia) |
 | `splitRatio` | `0.5` | Taille de la première fenêtre |
-| `animations` / `animationMs` | `true` / `160` | Animation des déplacements |
+| `animations` / `animationMs` | `true` / `320` | Animations des fenêtres (courbes Material 3 comme Hyprland/Caelestia) : apparition, glissement entre bureaux, bureaux spéciaux qui descendent en fondu |
+| `focusFollowsMouse` | `true` | La fenêtre sous la souris devient active (comme `follow_mouse` de Hyprland) |
+| `dimSpecial` | `true` | Voile sombre derrière les bureaux spéciaux ; un clic dessus les range |
 | `focusedBorder` | `true` | Bordure colorée sur la fenêtre active (Windows 11) |
 | `roundedCorners` | `true` | Coins arrondis forcés |
 | `opacity.enabled` | `true` | Transparence des fenêtres |
-| `opacity.focused` / `opacity.unfocused` | `0.97` / `0.88` | Opacité de la fenêtre active / des autres |
+| `opacity.focused` / `opacity.unfocused` | `0.95` / `0.85` | Opacité de la fenêtre active / des autres |
 | `opacity.exclude` | lecteurs vidéo, OBS… | Fenêtres jamais transparentes |
 | `mouseBinds` | `true` | `Win` + clic gauche : déplacer, `Win` + clic droit : redimensionner, `Win` + molette : bureaux |
 | `specials` | music, chat, term, magic | Bureaux spéciaux : `rules` (fenêtres qui y vont d'office) et `exec` (lancé si le bureau est vide) |
@@ -79,8 +83,8 @@ puis un raccourci : `"keybinds": { "Win+O": "special.toggle notes" }`.
 | `windowsAccent` | `true` | Couleur d'accent de Windows aux couleurs du thème (tes réglages sont sauvegardés et remis quand tu désactives) |
 | `titleBars` | `true` | Barres de titre colorées (Windows 11) |
 | `terminal` | `true` | Palette « Wenexa » du Terminal Windows |
-| `spotify` | `false` | Thème Spicetify « Wenexa » |
-| `discord` | `false` | Thème `wenexa.theme.css` pour Vencord, Equicord, BetterDiscord, Vesktop |
+| `spotify` | `false` | Couleurs du thème dans Spotify, **sans outil externe** (WenexaShell ajoute sa feuille de style ; remise d'origine quand tu désactives, réappliquée après les mises à jour de Spotify). Pas possible avec la version du Microsoft Store |
+| `discord` | `false` | Couleurs du thème dans Discord, **sans Vencord** (redémarrer Discord une fois, ensuite en direct). Modifier le client Discord est contraire à ses conditions d'utilisation, comme Vencord : à activer en connaissance de cause. Le thème pour Vencord / BetterDiscord est aussi écrit s'ils sont installés |
 | `wallpaperEngine` | `true` | Couleurs tirées du fond Wallpaper Engine quand il tourne |
 | `explorer` | `true` | Explorateur de fichiers en mode sombre / clair du thème, avec fond Mica |
 | `vsCode` | `true` | Thème « Wenexa » pour VS Code (installé et choisi automatiquement, mis à jour avec tes couleurs) |
@@ -117,3 +121,18 @@ La barre d'informations en haut de l'écran (quand la barre principale est sur l
 | `keybinds` | `{}` | Remplacements du préréglage, voir [RACCOURCIS.md](RACCOURCIS.md) |
 
 Photo du tableau de bord : celle de ton compte Windows, ou `profile.png` placé à côté de `shell.json`.
+
+## Packs d'icônes
+
+Paramètres → Apparence → *Icônes des applis*. Un pack est un dossier dans `%APPDATA%\WenexaShell\icons\` :
+
+- un thème d'icônes Linux (Papirus, Tela, WhiteSur… avec ses dossiers `apps/`, en SVG ou PNG) ;
+- ou de simples images nommées comme l'appli : `spotify.png`, `discord.svg`, `code.png`…
+
+Le bouton *Télécharger Papirus* installe le pack Papirus tout seul. Une appli absente du pack garde son icône Windows.
+
+## Notifications
+
+Les notifications de Windows s'affichent façon Caelestia (en haut à droite, groupées par appli, glisser pour fermer)
+et restent dans le centre de notifications (`Win + Alt + N`, ou la cloche des réglages rapides).
+Paramètres → Système : *Ne pas déranger* et *Cacher les bannières de Windows* (remises quand tu désactives).

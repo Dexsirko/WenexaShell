@@ -177,7 +177,14 @@ public sealed class SettingsWindow : Window
 
     // ------------------------------------------------------------------ briques
 
-    private static void Set(string path, JsonNode? value) => ShellHost.SetConfig((path, value));
+    private static readonly HashSet<string> Redraw = ["appearance.scheme", "appearance.variant", "appearance.mode", "keybindPreset", "launcher.favorites"];
+
+    private void Set(string path, JsonNode? value)
+    {
+        ShellHost.SetConfig((path, value));
+        // la page montre la selection (carte de theme, puce...) : on la redessine une fois la config appliquee
+        if (Redraw.Contains(path)) Dispatcher.BeginInvoke(Refresh, System.Windows.Threading.DispatcherPriority.ContextIdle);
+    }
 
     private void Section(string title)
     {
@@ -240,11 +247,33 @@ public sealed class SettingsWindow : Window
         return s;
     }
 
-    private Stepper Number(double value, double min, double max, double step, string path, string format = "0", double factor = 1)
+    /// <summary>Curseur avec sa valeur : la configuration s'ecrit quand on arrete de bouger.</summary>
+    private FrameworkElement Number(double value, double min, double max, double step, string path, string format = "0", double factor = 1)
     {
-        var s = new Stepper(value * factor, min, max, step, format);
-        s.Changed += v => Set(path, factor == 1 ? JsonValue.Create(v) : JsonValue.Create(Math.Round(v / factor, 3)));
-        return s;
+        double v0 = Math.Clamp(value * factor, min, max);
+        var track = new Track(10) { Width = 220, VerticalAlignment = VerticalAlignment.Center };
+        track.Value = (v0 - min) / (max - min);
+        var label = Kit.Text(v0.ToString(format), 13, "OnSurfaceVariant", FontWeights.Medium);
+        label.Width = 60; label.TextAlignment = TextAlignment.Right; label.VerticalAlignment = VerticalAlignment.Center;
+        var timer = new System.Windows.Threading.DispatcherTimer { Interval = TimeSpan.FromMilliseconds(220) };
+        double pending = v0;
+        timer.Tick += (_, _) =>
+        {
+            timer.Stop();
+            Set(path, factor == 1 ? JsonValue.Create(pending) : JsonValue.Create(Math.Round(pending / factor, 3)));
+        };
+        track.ValueChanged += f =>
+        {
+            double v = Math.Round((min + f * (max - min)) / step) * step;
+            v = Math.Clamp(Math.Round(v, 3), min, max);
+            label.Text = v.ToString(format);
+            if (v == pending) return;
+            pending = v;
+            timer.Stop(); timer.Start();
+        };
+        var row = new StackPanel { Orientation = Orientation.Horizontal };
+        row.Children.Add(track); row.Children.Add(label);
+        return row;
     }
 
     // ------------------------------------------------------------------ pages
@@ -278,21 +307,175 @@ public sealed class SettingsWindow : Window
             ("windowManager.animations", false), ("windowManager.opacity.enabled", false), ("windowManager.gapsIn", 4), ("windowManager.gapsOut", 6), ("appearance.animationScale", 0.0));
         _page.Children.Add(presets);
 
-        Section("Couleurs");
-        Row("Thème", "dynamic = couleurs tirées de ton fond d'écran (ou de Wallpaper Engine)",
-            Choice(c.Appearance.Scheme, "appearance.scheme", Theme.Names.Select(n => (n, n == "dynamic" ? "Dynamique" : n)).ToArray()));
+        Section("Thème");
+        _page.Children.Add(ThemeGrid(c));
+        if (c.Appearance.Scheme == "dynamic")
+        {
+            var variants = new WrapPanel { Margin = new Thickness(0, 4, 0, 4) };
+            foreach (var (key, label) in Theme.Variants)
+                variants.Children.Add(Chip(label, key == c.Appearance.Variant, () => Set("appearance.variant", key)));
+            Row("Variante des couleurs", "Façon de transformer la couleur du fond d'écran en palette", variants);
+        }
         Row("Mode", null, Choice(c.Appearance.Mode, "appearance.mode", ("dark", "Sombre"), ("light", "Clair")));
-        Row("Arrondi des panneaux", null, Number(c.Appearance.Rounding, 0, 36, 2, "appearance.rounding"));
-        Row("Opacité de la barre et des panneaux", "En pourcentage", Number(c.Appearance.Transparency, 50, 100, 5, "appearance.transparency", "0' %'", 100));
-        Row("Animations", null, Choice(c.Appearance.AnimationScale switch { 0 => "0", < 0.8 => "0.6", > 1.3 => "1.6", _ => "1" }, "appearance.animationScale",
-            ("0", "Aucune"), ("0.6", "Rapides"), ("1", "Normales"), ("1.6", "Lentes")).Also(s => s.Changed += v => Set("appearance.animationScale", double.Parse(v, System.Globalization.CultureInfo.InvariantCulture))));
+
+        Section("Formes et effets");
+        Row("Arrondi des panneaux", null, Number(c.Appearance.Rounding, 0, 36, 1, "appearance.rounding", "0' px'"));
+        Row("Opacité de la barre et des panneaux", null, Number(c.Appearance.Transparency, 50, 100, 1, "appearance.transparency", "0' %'", 100));
+        Row("Vitesse des animations", "0 = aucune animation", Number(c.Appearance.AnimationScale, 0, 2, 0.1, "appearance.animationScale", "0.0'×'"));
+
+        Section("Icônes des applis");
+        var packs = new WrapPanel();
+        packs.Children.Add(Chip("Icônes de Windows", string.IsNullOrEmpty(c.Appearance.IconPack), () => Set("appearance.iconPack", "")));
+        foreach (var pk in IconPacks.Available())
+            packs.Children.Add(Chip(pk, pk.Equals(c.Appearance.IconPack, StringComparison.OrdinalIgnoreCase), () => Set("appearance.iconPack", pk)));
+        _page.Children.Add(packs);
+        var dl = Kit.Text("", 12, "OnSurfaceVariant");
+        ButtonsRow(
+            Buttons.Filled(Icons.Download, "Télécharger Papirus", () =>
+            {
+                dl.Text = "Téléchargement…";
+                var prog = new Progress<string>(m => dl.Text = m);
+                _ = Task.Run(async () =>
+                {
+                    var err = await IconPacks.DownloadPapirusAsync(prog);
+                    await Dispatcher.InvokeAsync(() =>
+                    {
+                        if (err != null) { dl.Text = err; return; }
+                        Set("appearance.iconPack", "Papirus");
+                        Refresh();
+                    });
+                });
+            }, primary: false),
+            Buttons.Filled(Icons.Folder, "Ouvrir le dossier des packs", IconPacks.OpenFolder, primary: false));
+        _page.Children.Add(dl);
+        Note("Un pack = un dossier dans " + IconPacks.PackFolder + " (thème d'icônes Linux comme Papirus ou Tela, ou simples images : spotify.png, discord.svg…).");
 
         Section("Fond d'écran");
+        _page.Children.Add(WallpaperGrid(c));
         ButtonsRow(
-            Buttons.Filled(Icons.Wallpaper, "Choisir un fond", () => { Close(); _host.Command("launcher.open >fond "); }),
-            Buttons.Filled(Icons.Casino, "Fond aléatoire", () => _host.Command("wallpaper.random"), primary: false),
-            Buttons.Filled(Icons.Folder, "Ouvrir le dossier", () => { Directory.CreateDirectory(c.WallpapersDir); Launch.Run($"explorer.exe \"{c.WallpapersDir}\""); }, primary: false));
-        Note($"Mets tes images dans {c.WallpapersDir}. Les fonds de Wallpaper Engine apparaissent aussi dans la liste.");
+            Buttons.Filled(Icons.Casino, "Fond aléatoire", () => _host.Command("wallpaper.random")),
+            Buttons.Filled(Icons.Folder, "Ouvrir le dossier", () => { Directory.CreateDirectory(c.WallpapersDir); Launch.Run($"explorer.exe \"{c.WallpapersDir}\""); }, primary: false),
+            Buttons.Filled(Icons.Wallpaper, "Wallpaper Engine…", () => { Close(); _host.Command("launcher.open >fond "); }, primary: false));
+        Note($"Mets tes images dans {c.WallpapersDir} : elles apparaissent ici. Les fonds de Wallpaper Engine sont dans le lanceur (>fond).");
+    }
+
+    // ------------------------------------------------------------------ apparence : cartes
+
+    private static UIElement Chip(string label, bool on, Action click)
+    {
+        var t = Kit.Text(label, 13, on ? "OnPrimary" : "OnSurface", on ? FontWeights.Medium : FontWeights.Normal);
+        var p = new Pill { Child = t, Padding = new Thickness(14, 6, 14, 6), Margin = new Thickness(0, 0, 6, 6), Cursor = Cursors.Hand };
+        p.SetResourceReference(Border.BackgroundProperty, on ? "Primary" : "SurfaceHigh");
+        if (!on)
+        {
+            p.MouseEnter += (_, _) => p.SetResourceReference(Border.BackgroundProperty, "SurfaceHighest");
+            p.MouseLeave += (_, _) => p.SetResourceReference(Border.BackgroundProperty, "SurfaceHigh");
+        }
+        p.MouseLeftButtonDown += (_, e) => { e.Handled = true; if (!on) click(); };
+        return p;
+    }
+
+    /// <summary>Un apercu par theme : fond, fenetre, couleurs d'accent.</summary>
+    private UIElement ThemeGrid(ShellConfig c)
+    {
+        var wrap = new WrapPanel();
+        bool dark = c.Appearance.Mode != "light";
+        foreach (var name in Theme.Names)
+        {
+            Palette? pal = name == "dynamic" ? Theme.Current : Theme.Named(name, dark);
+            if (pal == null) continue;
+            bool on = name == c.Appearance.Scheme;
+            Brush B(Color col) { var b = new SolidColorBrush(col); b.Freeze(); return b; }
+
+            var canvas = new Grid { Height = 74 };
+            var win = new Border { Background = B(pal.SurfaceHigh), CornerRadius = new CornerRadius(8), Margin = new Thickness(10, 10, 34, 10) };
+            var lines = new StackPanel { Margin = new Thickness(8, 8, 8, 0) };
+            lines.Children.Add(new Border { Height = 6, Width = 46, HorizontalAlignment = HorizontalAlignment.Left, CornerRadius = new CornerRadius(3), Background = B(pal.Primary) });
+            lines.Children.Add(new Border { Height = 4, Width = 60, Margin = new Thickness(0, 6, 0, 0), HorizontalAlignment = HorizontalAlignment.Left, CornerRadius = new CornerRadius(2), Background = B(pal.OnSurfaceVariant) });
+            lines.Children.Add(new Border { Height = 4, Width = 38, Margin = new Thickness(0, 4, 0, 0), HorizontalAlignment = HorizontalAlignment.Left, CornerRadius = new CornerRadius(2), Background = B(pal.Outline) });
+            win.Child = lines;
+            var dots = new StackPanel { HorizontalAlignment = HorizontalAlignment.Right, VerticalAlignment = VerticalAlignment.Center, Margin = new Thickness(0, 0, 10, 0) };
+            foreach (var col in new[] { pal.Primary, pal.Secondary, pal.Tertiary })
+                dots.Children.Add(new Border { Width = 14, Height = 14, CornerRadius = new CornerRadius(7), Margin = new Thickness(0, 2, 0, 2), Background = B(col) });
+            canvas.Children.Add(win);
+            canvas.Children.Add(dots);
+            if (name == "dynamic")
+            {
+                var ic = Kit.Icon(Icons.Wallpaper, 18, "OnPrimary");
+                var badge = new Border { Child = ic, Width = 28, Height = 28, CornerRadius = new CornerRadius(14), Background = B(pal.Primary), HorizontalAlignment = HorizontalAlignment.Left, VerticalAlignment = VerticalAlignment.Bottom, Margin = new Thickness(6) };
+                ic.HorizontalAlignment = HorizontalAlignment.Center; ic.VerticalAlignment = VerticalAlignment.Center;
+                canvas.Children.Add(badge);
+            }
+            var preview = new Border { Child = canvas, Background = B(pal.Surface), CornerRadius = new CornerRadius(12), ClipToBounds = true };
+
+            var label = Kit.Text(Theme.Label(name), 12, on ? "Primary" : "OnSurface", on ? FontWeights.SemiBold : FontWeights.Normal);
+            label.Margin = new Thickness(4, 6, 0, 0);
+            var st = new StackPanel();
+            st.Children.Add(preview); st.Children.Add(label);
+            var card = new Border { Child = st, Width = 156, Padding = new Thickness(5), Margin = new Thickness(0, 0, 8, 8), CornerRadius = new CornerRadius(16), BorderThickness = new Thickness(2), Cursor = Cursors.Hand, ToolTip = name };
+            card.SetResourceReference(Border.BackgroundProperty, "SurfaceContainer");
+            if (on) card.SetResourceReference(Border.BorderBrushProperty, "Primary");
+            else
+            {
+                card.BorderBrush = Brushes.Transparent;
+                card.MouseEnter += (_, _) => card.SetResourceReference(Border.BackgroundProperty, "SurfaceHigh");
+                card.MouseLeave += (_, _) => card.SetResourceReference(Border.BackgroundProperty, "SurfaceContainer");
+            }
+            string n = name;
+            card.MouseLeftButtonDown += (_, e) => { e.Handled = true; if (!on) Set("appearance.scheme", n); };
+            wrap.Children.Add(card);
+        }
+        return wrap;
+    }
+
+    private static readonly Dictionary<string, ImageSource> Thumbs = new(StringComparer.OrdinalIgnoreCase);
+
+    /// <summary>Vignettes des fonds d'ecran (chargees en arriere-plan).</summary>
+    private UIElement WallpaperGrid(ShellConfig c)
+    {
+        var wrap = new WrapPanel();
+        List<string> files;
+        try { files = Wallpaper.List(c.WallpapersDir).Take(60).ToList(); } catch { files = new(); }
+        string? current = Wallpaper.CurrentPath();
+        foreach (var f in files)
+        {
+            bool on = string.Equals(f, current, StringComparison.OrdinalIgnoreCase);
+            var img = new Image { Stretch = Stretch.UniformToFill };
+            var box = new Border { Child = img, Width = 170, Height = 96, CornerRadius = new CornerRadius(12), ClipToBounds = true };
+            box.SetResourceReference(Border.BackgroundProperty, "SurfaceHigh");
+            var frame = new Border { Child = box, Margin = new Thickness(0, 0, 8, 8), Padding = new Thickness(3), CornerRadius = new CornerRadius(15), BorderThickness = new Thickness(2), Cursor = Cursors.Hand, ToolTip = Path.GetFileName(f) };
+            if (on) frame.SetResourceReference(Border.BorderBrushProperty, "Primary"); else frame.BorderBrush = Brushes.Transparent;
+            frame.MouseEnter += (_, _) => { if (!on) frame.SetResourceReference(Border.BorderBrushProperty, "Outline"); };
+            frame.MouseLeave += (_, _) => { if (!on) frame.BorderBrush = Brushes.Transparent; };
+            string path = f;
+            frame.MouseLeftButtonDown += (_, e) =>
+            {
+                e.Handled = true;
+                _host.Command("wallpaper.set " + path);
+                foreach (var other in wrap.Children.OfType<Border>()) other.BorderBrush = Brushes.Transparent;
+                frame.SetResourceReference(Border.BorderBrushProperty, "Primary");
+            };
+            wrap.Children.Add(frame);
+            if (Thumbs.TryGetValue(f, out var cached)) { img.Source = cached; continue; }
+            Task.Run(() =>
+            {
+                try
+                {
+                    var bi = new System.Windows.Media.Imaging.BitmapImage();
+                    using var fs = File.OpenRead(path);
+                    bi.BeginInit();
+                    bi.CacheOption = System.Windows.Media.Imaging.BitmapCacheOption.OnLoad;
+                    bi.DecodePixelWidth = 340;
+                    bi.StreamSource = fs;
+                    bi.EndInit();
+                    bi.Freeze();
+                    Dispatcher.BeginInvoke(() => { Thumbs[path] = bi; img.Source = bi; img.BeginAnimation(OpacityProperty, new System.Windows.Media.Animation.DoubleAnimation(0, 1, Kit.Ms(200))); });
+                }
+                catch { }
+            });
+        }
+        if (files.Count == 0) Note("Aucune image dans le dossier des fonds d'écran pour l'instant.");
+        return wrap;
     }
 
     private void Bar()
@@ -333,6 +516,8 @@ public sealed class SettingsWindow : Window
         Row("Espace entre les fenêtres", null, Number(wm.GapsIn, 0, 40, 1, "windowManager.gapsIn"));
         Row("Espace autour", null, Number(wm.GapsOut, 0, 60, 1, "windowManager.gapsOut"));
         Row("Animations", null, Switch(wm.Animations, "windowManager.animations"));
+        Row("Le focus suit la souris", "Comme Hyprland : la fenêtre sous la souris devient active", Switch(wm.FocusFollowsMouse, "windowManager.focusFollowsMouse"));
+        Row("Voile derrière les bureaux spéciaux", "Assombrit le bureau quand Spotify, Discord ou le terminal déroulant s'affichent par-dessus", Switch(wm.DimSpecial, "windowManager.dimSpecial"));
         Row("Gestes à la souris", "Win + clic gauche : déplacer  ·  Win + clic droit : redimensionner  ·  Win + molette : bureaux", Switch(wm.MouseBinds, "windowManager.mouseBinds"));
         Section("Apparence des fenêtres");
         Row("Bordure colorée sur la fenêtre active", null, Switch(wm.FocusedBorder, "windowManager.focusedBorder"));
@@ -574,6 +759,7 @@ public sealed class SettingsWindow : Window
             "session.toggle" => ("Shell", "Menu d'alimentation"),
             "settings.open" => ("Shell", "Paramètres"),
             "controlcenter.toggle" => ("Shell", "Réglages rapides (panneau de droite)"),
+            "notifications.toggle" => ("Shell", "Centre de notifications"),
             "taskbar.peek" => ("Shell", "Montrer la barre des tâches Windows"),
             "awake.toggle" => ("Shell", "Rester éveillé"),
             "wallpaper.random" => ("Shell", "Fond d'écran aléatoire"),
@@ -659,12 +845,12 @@ public sealed class SettingsWindow : Window
         Section("Applications");
         bool wt = ThemeSync.TerminalSettingsFiles().Any();
         Row("Terminal Windows", wt ? "Palette « Wenexa » mise à jour avec le thème" : "Terminal Windows introuvable", Switch(ig.Terminal, "integrations.terminal"));
-        bool spice = ThemeSync.SpicetifyExe() != null;
-        Row("Spotify", spice ? "Thème Spicetify « Wenexa » (Spotify redémarre la première fois)" : "Spicetify n'est pas installé : winget install Spicetify.Spicetify",
+        Row("Spotify", AppSkins.SpotifyIsStore ? "La version du Microsoft Store ne peut pas être modifiée : installe Spotify depuis spotify.com"
+                       : AppSkins.SpotifyInstalled ? "Couleurs du thème intégrées à Spotify, sans outil externe (au prochain démarrage de Spotify). Désactiver remet Spotify d'origine."
+                       : "Spotify n'est pas installé",
             Switch(ig.Spotify, "integrations.spotify"));
-        bool vencord = ThemeSync.DiscordThemeDirs().Any();
-        Row("Discord", vencord ? "Thème « Wenexa » ajouté à Vencord / BetterDiscord : active-le dans les réglages de Discord (Thèmes)"
-                               : "Discord ne peut pas changer de thème sans Vencord ou BetterDiscord (installe Vencord, puis active ceci)",
+        Row("Discord", AppSkins.DiscordInstalled ? "Couleurs du thème intégrées à Discord, sans Vencord (redémarre Discord une fois, ensuite c'est en direct). Modifier Discord est contraire à ses conditions d'utilisation, comme Vencord."
+                       : "Discord n'est pas installé",
             Switch(ig.Discord, "integrations.discord"));
         bool code = ThemeSync.VsCodeUserDirs().Any();
         Row("VS Code", code ? "Thème « Wenexa » installé et choisi automatiquement, mis à jour avec tes couleurs"
@@ -681,7 +867,6 @@ public sealed class SettingsWindow : Window
         {
             Buttons.Filled(Icons.Brush, "Appliquer les couleurs maintenant", () => { ThemeSync.Run(force: true); _host.Notify("Thème", "Couleurs appliquées aux intégrations activées."); }),
         };
-        if (!vencord) buttons.Add(Buttons.Filled(Icons.OpenNew, "Site de Vencord", () => Launch.Run("https://vencord.dev/download/"), primary: false));
         ButtonsRow(buttons.ToArray());
 
         Section("Terminal Wenexa");
@@ -700,6 +885,10 @@ public sealed class SettingsWindow : Window
         Row("Lancer au démarrage de Windows", null, StartupToggle());
         Row("Touche Windows seule ouvre le lanceur", "Sinon le menu Démarrer s'ouvre normalement", Switch(c.Launcher.WinKeyOpens, "launcher.winKeyOpens"));
         Row("Indicateur de volume", "WenexaShell redémarre", Switch(c.Osd, "osd"));
+        Section("Notifications");
+        Row("Ne pas déranger", "Les notifications vont dans le centre (Win+Alt+N) sans apparaître à l'écran", new Toggle(_host.Notifications?.DoNotDisturb == true).Also(t => t.Changed += v => { if (_host.Notifications != null) _host.Notifications.DoNotDisturb = v; }));
+        Row("Cacher les bannières de Windows", "Seules les notifications façon Caelestia s'affichent (elles restent dans le centre). Désactiver remet les bannières de Windows.",
+            new Toggle(NotificationFeed.WindowsBannersHidden).Also(t => t.Changed += v => Task.Run(() => NotificationFeed.SetWindowsBanners(!v))));
         Section("Météo");
         var city = Field.Create(c.Dashboard.WeatherLocation, 220);
         city.LostFocus += (_, _) => Set("dashboard.weatherLocation", city.Text.Trim());

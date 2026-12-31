@@ -186,9 +186,9 @@ public sealed class LauncherWindow : PanelWindow
         }
         else if (Sub(q, SchemeWords, out f))
         {
-            foreach (var n in Theme.Names.Where(n => f.Length == 0 || n.Contains(f, StringComparison.OrdinalIgnoreCase)))
-                items.Add(new Item(n, n == "dynamic" ? "Couleurs tirées du fond d'écran" : "Thème fixe", null, Icons.Palette, () => _host.Command($"scheme.set {n}"), Keep: true));
-            _hint.Text = "Thème actuel : " + App.Config.Appearance.Scheme + "  ·  Entrée : essayer  ·  Échap : fermer";
+            foreach (var n in Theme.Names.Where(n => f.Length == 0 || n.Contains(f, StringComparison.OrdinalIgnoreCase) || Theme.Label(n).Contains(f, StringComparison.OrdinalIgnoreCase)))
+                items.Add(new Item(Theme.Label(n), n == "dynamic" ? "Couleurs tirées du fond d'écran" : "Thème fixe", null, Icons.Palette, () => _host.Command($"scheme.set {n}"), Keep: true));
+            _hint.Text = "Thème actuel : " + Theme.Label(App.Config.Appearance.Scheme) + "  ·  Entrée : essayer  ·  Échap : fermer";
         }
         else if (q.StartsWith('>'))
         {
@@ -215,7 +215,7 @@ public sealed class LauncherWindow : PanelWindow
             foreach (var app in apps.Take(max))
             {
                 bool fav = favs.Contains(app.AppId);
-                items.Add(new Item(app.Name, fav ? "★ Favori" : "Application", () => ShellIcons.ForApp(app.AppId, 48), null,
+                items.Add(new Item(app.Name, fav ? "★ Favori" : "Application", () => IconPacks.Find(app.Name, null, app.AppId, AppIndex.ExePath(app.AppId)) ?? ShellIcons.ForApp(app.AppId, 48), null,
                     () => { _host.Apps.Used(app); Launch.AppId(app.AppId); }, AppId: app.AppId));
             }
             _hint.Text = q.Length == 0 ? "Ctrl+P : épingler / désépingler  ·  > actions  ·  >wallpaper fonds d'écran" : "Ctrl+P : épingler aux favoris";

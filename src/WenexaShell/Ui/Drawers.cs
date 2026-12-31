@@ -363,8 +363,14 @@ public sealed class ControlCenterWindow : PanelWindow
         Tile(Icons.Wallpaper, "Fond d'écran", "Choisir", false, () => _host.Command("launcher.open >fond "));
         Tile(Icons.Screenshot, "Capture", "Zone de l'écran", false, () => Launch.Run("ms-screenclip:"));
         Tile(Icons.Terminal, "Terminal", "Déroulant", false, () => _host.Command("special.toggle term"));
-        if (Taskbar.Hidden) Tile(Icons.Dock, "Barre Windows", "Zone de notification", false, () => Taskbar.Peek(12));
+        if (_host.Notifications is { } nf)
+        {
+            int n = nf.History.Count;
+            Tile(nf.DoNotDisturb ? Icons.BellOff : Icons.Bell, "Notifications", nf.DoNotDisturb ? "Ne pas déranger" : n == 0 ? "Aucune" : $"{n} en attente",
+                nf.DoNotDisturb, () => _host.Command("notifications.toggle"));
+        }
         else Tile(Icons.Bell, "Notifications", "Centre de Windows", false, () => Launch.Run("ms-actioncenter:"));
+        if (Taskbar.Hidden) Tile(Icons.Dock, "Barre Windows", "Zone de notification", false, () => Taskbar.Peek(12));
     }
 
     private void Tile(string glyph, string title, string sub, bool on, Action act, bool keepOpen = false)

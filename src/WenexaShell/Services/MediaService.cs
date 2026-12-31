@@ -14,6 +14,7 @@ public sealed class MediaService
 
     public string Title { get; private set; } = "";
     public string Artist { get; private set; } = "";
+    public string Album { get; private set; } = "";
     public string Source { get; private set; } = "";
     public bool Playing { get; private set; }
     public BitmapImage? Cover { get; private set; }
@@ -74,6 +75,7 @@ public sealed class MediaService
             Source = _session.SourceAppUserModelId ?? "";
             bool newTrack = props?.Title != Title || props?.Artist != Artist;
             Title = props?.Title ?? "";
+            Album = props?.AlbumTitle ?? "";
             Artist = props?.Artist ?? "";
             if (newTrack)
             {
@@ -98,6 +100,12 @@ public sealed class MediaService
             Changed?.Invoke();
         }
         catch (Exception ex) { Log.Error("Lecture des medias", ex); }
+    }
+
+    /// <summary>Aller a une position du morceau (si le lecteur le permet).</summary>
+    public async void Seek(TimeSpan pos)
+    {
+        try { if (_session != null) await _session.TryChangePlaybackPositionAsync(pos.Ticks); } catch { }
     }
 
     public async void PlayPause() { if (_session != null) await _session.TryTogglePlayPauseAsync(); else Launch.MediaKey("playpause"); }
