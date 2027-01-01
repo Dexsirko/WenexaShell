@@ -34,6 +34,7 @@ public sealed class ShellHost : IDisposable
     private NotificationPopups? _notifPopups;
     private NotificationCenter? _notifCenter;
     public NotificationFeed? Notifications { get; private set; }
+    private WindowSwitcher? _switcher;
     private readonly Dictionary<string, TopBarWindow> _tops = new();
     private readonly DispatcherTimer _edge = new() { Interval = TimeSpan.FromMilliseconds(90) };
     private readonly DispatcherTimer _taskbarGuard = new() { Interval = TimeSpan.FromMilliseconds(250) };
@@ -74,10 +75,14 @@ public sealed class ShellHost : IDisposable
         _control = new ControlCenterWindow(this);
         try
         {
+            Launch.ResolveApp = name => Apps.Apps.FirstOrDefault(a => a.Name.Equals(name, StringComparison.OrdinalIgnoreCase))?.AppId
+                                        ?? Apps.Apps.FirstOrDefault(a => a.Name.StartsWith(name, StringComparison.OrdinalIgnoreCase))?.AppId;
             Notifications = new NotificationFeed();
             _notifPopups = new NotificationPopups(Notifications);
             _notifCenter = new NotificationCenter(Notifications);
             Notifications.Start();
+            if (App.Config.ReplaceWindowsNotifications != NotificationFeed.WindowsBannersHidden)
+                Task.Run(() => NotificationFeed.SetWindowsBanners(!App.Config.ReplaceWindowsNotifications));
         }
         catch (Exception ex) { Log.Error("Notifications", ex); }
         IconPacks.Current = App.Config.Appearance.IconPack is { Length: > 0 } pack ? pack : null;
@@ -104,6 +109,7 @@ public sealed class ShellHost : IDisposable
         _keys.SetBinds(cfg.EffectiveKeybinds, cfg.Launcher.WinKeyOpens ? "launcher.toggle" : null);
         _keys.MouseBinds = cfg.WindowManager.MouseBinds && cfg.WindowManager.Enabled;
         _keys.Mouse = OnMouse;
+        if (Wm != null) _switcher = new WindowSwitcher(Wm, _keys);
         _keys.Start();
 
         _poll.Tick += (_, _) => Poll();
@@ -347,6 +353,7 @@ public sealed class ShellHost : IDisposable
         _keys?.SetBinds(cfg.EffectiveKeybinds, cfg.Launcher.WinKeyOpens ? "launcher.toggle" : null);
         if (_keys != null) _keys.MouseBinds = cfg.WindowManager.MouseBinds && cfg.WindowManager.Enabled;
         if (old.Integrations.WindowsAccent && !cfg.Integrations.WindowsAccent) ThemeSync.RestoreWindows();
+        if (old.ReplaceWindowsNotifications != cfg.ReplaceWindowsNotifications) Task.Run(() => NotificationFeed.SetWindowsBanners(!cfg.ReplaceWindowsNotifications));
         if (old.Integrations.Spotify && !cfg.Integrations.Spotify) Task.Run(AppSkins.RestoreSpotify);
         if (old.Integrations.Discord && !cfg.Integrations.Discord) Task.Run(AppSkins.RestoreDiscord);
         if (J(old.Integrations) != J(cfg.Integrations)) ThemeSync.Run(force: true);
@@ -418,6 +425,8 @@ public sealed class ShellHost : IDisposable
                 case "window.float": Wm?.ToggleFloat(); break;
                 case "window.fullscreen": Wm?.ToggleFullscreen(); break;
                 case "window.maximize": Wm?.ToggleMaximize(); break;
+                case "switcher.next": _switcher?.Command("next"); break;
+                case "switcher.prev": _switcher?.Command("prev"); break;
                 case "window.focus": Wm?.FocusDirection(arg); break;
                 case "window.move": Wm?.MoveDirection(arg); break;
                 case "window.toworkspace": Wm?.MoveFocusedTo(n, follow: true); break;
@@ -455,6 +464,8 @@ public sealed class ShellHost : IDisposable
                 case "scheme.mode": SetConfigValue("appearance", "mode", arg); break;
                 case "config.open": OpenConfig(); break;
                 case "settings.open": OpenSettings(arg); break;
+                case "files.open": Ui.Files.FilesWindow.Open(arg.Length > 0 ? arg : null); break;
+                case "files.new": Ui.Files.FilesWindow.Open(arg.Length > 0 ? arg : null, newWindow: true); break;
 
                 case "special.toggle": Wm?.ToggleSpecial(arg.Length > 0 ? arg : "magic"); break;
                 case "window.tospecial": Wm?.MoveFocusedToSpecial(arg.Length > 0 ? arg : "magic"); break;
@@ -477,6 +488,7 @@ public sealed class ShellHost : IDisposable
                 case "shell.reload": Restart(); break;
                 case "shell.quit": Application.Current.Shutdown(); break;
                 case "shell.recover":
+                    _switcher?.Dispose(); _switcher = null;
                     Wm?.Dispose();
                     Wm = null;
                     Notify("Fenêtres rendues", "Le gestionnaire de fenêtres est en pause. Recharge le shell pour le relancer.");
@@ -794,10 +806,12 @@ public sealed class ShellHost : IDisposable
         Step("ipc", () => _cts.Cancel());
         Step("minuteur", () => _poll.Stop());
         Step("clavier", () => _keys?.Dispose());
+        Step("selecteur", () => _switcher?.Dispose());
         Step("fenetres", () => Wm?.Dispose());
         Step("barres", () => { foreach (var (_, bar) in _chrome.Values) bar?.RemoveAppBar(); foreach (var t in _tops.Values) t.RemoveAppBar(); });
         Step("bords", () => { _edge.Stop(); _taskbarGuard.Stop(); });
         Step("notifications", () => Notifications?.Stop());
+        Step("zone de notification", TrayHost.Stop);
         Step("barre des taches", Taskbar.Restore);
         Step("audio", () => Audio?.Dispose());
         Step("eveil", () => KeepAwake.Set(false));

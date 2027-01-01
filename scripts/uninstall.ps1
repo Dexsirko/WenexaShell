@@ -52,6 +52,9 @@ if (Test-Path $Exe) {
     # Rend les fenetres et la barre des taches meme si le shell s'est mal arrete
     & $Exe --recover 2>$null
     Start-Sleep 2
+    # Remet les bannieres de notification de Windows, Spotify et Discord d'origine
+    & $Exe --restore-integrations 2>$null
+    Start-Sleep 2
 }
 
 # Securite : la barre des taches doit revenir quoi qu'il arrive

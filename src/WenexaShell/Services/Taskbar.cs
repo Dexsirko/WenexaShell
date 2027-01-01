@@ -10,7 +10,7 @@ public static class Taskbar
 
     private static IEnumerable<IntPtr> TrayWindows()
     {
-        var main = Native.FindWindow("Shell_TrayWnd", null);
+        var main = TrayHost.ExplorerTray();
         if (main != IntPtr.Zero) yield return main;
         IntPtr h = IntPtr.Zero;
         while ((h = Native.FindWindowEx(IntPtr.Zero, h, "Shell_SecondaryTrayWnd", null)) != IntPtr.Zero) yield return h;
@@ -31,7 +31,7 @@ public static class Taskbar
     public static void Apply(string mode)
     {
         _mode = mode.ToLowerInvariant();
-        var tray = Native.FindWindow("Shell_TrayWnd", null);
+        var tray = TrayHost.ExplorerTray();
         if (tray == IntPtr.Zero) return;
         var st = SafetyState.Current;
 
@@ -60,7 +60,7 @@ public static class Taskbar
     {
         _peekUntil = DateTime.UtcNow.AddSeconds(seconds);
         foreach (var h in TrayWindows()) Native.ShowWindow(h, Native.SW_SHOWNA);
-        var tray = Native.FindWindow("Shell_TrayWnd", null);
+        var tray = TrayHost.ExplorerTray();
         if (tray != IntPtr.Zero) Native.ForceForeground(tray);
     }
 
@@ -90,7 +90,7 @@ public static class Taskbar
         }
         if (st.TaskbarStateBefore is int before)
         {
-            var tray = Native.FindWindow("Shell_TrayWnd", null);
+            var tray = TrayHost.ExplorerTray();
             if (tray != IntPtr.Zero) SetState(tray, (uint)before);
             st.TaskbarStateBefore = null;
         }

@@ -341,9 +341,20 @@ public sealed class WeatherService
 /// <summary>Lancement des applications et actions systeme.</summary>
 public static class Launch
 {
+    /// <summary>Nom d'appli du menu Demarrer -> AppUserModelId (branche par le shell sur son index d'applis).</summary>
+    public static Func<string, string?>? ResolveApp;
+
     public static void Run(string commandLine)
     {
         if (string.IsNullOrWhiteSpace(commandLine)) return;
+        // « app:Discord » : lance l'appli comme le menu Demarrer (marche quel que soit l'endroit ou elle est installee)
+        if (commandLine.StartsWith("app:", StringComparison.OrdinalIgnoreCase))
+        {
+            var name = commandLine[4..].Trim();
+            if (ResolveApp?.Invoke(name) is { } id) { AppId(id); return; }
+            Log.Error($"Lancement impossible : appli « {name} » introuvable dans le menu Démarrer");
+            return;
+        }
         try
         {
             var (file, args) = Split(Environment.ExpandEnvironmentVariables(commandLine.Trim()));
@@ -376,7 +387,7 @@ public static class Launch
         {
             case "terminal": Run(apps.Terminal); break;
             case "explorer": Run(apps.Explorer); break;
-            case "browser": Run(string.IsNullOrWhiteSpace(apps.Browser) ? DefaultBrowser() ?? "msedge.exe" : apps.Browser); break;
+            case "browser": Run(string.IsNullOrWhiteSpace(apps.Browser) ? DefaultBrowser() ?? "https://www.google.com" : apps.Browser); break;
             case "editor":
                 if (!string.IsNullOrWhiteSpace(apps.Editor)) Run(apps.Editor);
                 else
@@ -393,7 +404,11 @@ public static class Launch
     {
         try
         {
-            var progId = Registry.CurrentUser.OpenSubKey(@"Software\Microsoft\Windows\Shell\Associations\UrlAssociations\https\UserChoice")?.GetValue("ProgId") as string;
+            // Windows 11 recent : UserChoiceLatest ; avant : UserChoice
+            const string Assoc = @"Software\Microsoft\Windows\Shell\Associations\UrlAssociations\https\";
+            var progId = Registry.CurrentUser.OpenSubKey(Assoc + @"UserChoiceLatest\ProgId")?.GetValue("ProgId") as string
+                         ?? Registry.CurrentUser.OpenSubKey(Assoc + "UserChoiceLatest")?.GetValue("ProgId") as string
+                         ?? Registry.CurrentUser.OpenSubKey(Assoc + "UserChoice")?.GetValue("ProgId") as string;
             if (progId == null) return null;
             var cmd = Registry.ClassesRoot.OpenSubKey($@"{progId}\shell\open\command")?.GetValue(null) as string;
             if (cmd == null) return null;

@@ -30,6 +30,7 @@ Chaque raccourci se change en un clic dans **Paramètres → Raccourcis** (`Win 
 |---|---|---|
 | `Win + F` | `window.fullscreen` | Plein écran |
 | `Win + Alt + F` | `window.maximize` | Agrandir dans le bureau (la barre et le cadre restent) |
+| `Alt + Tab` / `Alt + Maj + Tab` | `switcher.next` / `switcher.prev` | Fenêtres de tous les bureaux avec aperçu ; relâcher Alt va sur son bureau (`windowManager.altTab`) |
 | `Win + ← → ↑ ↓` | `window.focus <dir>` | Aller à la fenêtre voisine |
 | `Win + Maj + ← → ↑ ↓` | `window.move <dir>` | Échanger avec la voisine |
 | `Win + J` | `layout.toggle` | Basculer dwindle / master |

@@ -28,6 +28,8 @@ public sealed class ManagedWindow
     public bool Game { get; set; }
     /// <summary>Passee en flottante toute seule (trop grande pour sa tuile).</summary>
     public bool AutoFloated { get; set; }
+    /// <summary>Nombre d'agrandissements de sa part de l'arbre tentes pour qu'elle tienne dans sa tuile.</summary>
+    public int FitTries { get; set; }
     public DateTime ManagedAt { get; init; } = DateTime.UtcNow;
 
     public string Title => Native.WindowTitle(Handle);

@@ -68,6 +68,13 @@ public sealed class DashboardWindow : PanelWindow
     private readonly TextBlock _bSource = Kit.Text("", 12, "Outline");
     private readonly TextBlock _bPos = Kit.Text("0:00", 12, "OnSurfaceVariant"), _bLen = Kit.Text("0:00", 12, "OnSurfaceVariant");
     private readonly Track _seek = new(8) { Margin = new Thickness(10, 0, 10, 0) };
+    // volume de l'appli qui joue (melangeur de Windows), comme le lecteur de Caelestia
+    private readonly Track _appVol = new(10) { Margin = new Thickness(8, 0, 8, 0), VerticalAlignment = VerticalAlignment.Center };
+    private readonly TextBlock _appVolIcon = Kit.Icon(Icons.VolumeUp, 20, "Primary");
+    private readonly TextBlock _appVolText = Kit.Text("", 12, "OnSurfaceVariant");
+    private FrameworkElement? _appVolRow;
+    private bool _appVolBusy, _appVolDragging;
+    private readonly DispatcherTimer _appVolCommit = new() { Interval = TimeSpan.FromMilliseconds(60) };
     private readonly TextBlock _bPlay = Kit.Icon(Icons.Play, 34, "OnPrimary");
     private readonly RotateTransform _spin = new();
     private bool _seeking;
@@ -288,6 +295,30 @@ public sealed class DashboardWindow : PanelWindow
         play.Margin = new Thickness(12, 0, 12, 0);
         controls.Children.Add(prev); controls.Children.Add(play); controls.Children.Add(next);
         info.Children.Add(controls);
+        // curseur de volume de l'appli
+        var volRow = new DockPanel { Width = 300, Margin = new Thickness(0, 18, 0, 0), HorizontalAlignment = HorizontalAlignment.Center, Visibility = Visibility.Collapsed };
+        var muteBtn = Kit.Ghost(_appVolIcon, () => { var src = _host.Media.Source; Task.Run(() => AppVolume.ToggleMute(src)).ContinueWith(_ => Dispatcher.BeginInvoke(RefreshAppVolume)); }, "Couper / remettre le son de l'appli", 4);
+        DockPanel.SetDock(muteBtn, Dock.Left);
+        _appVolText.Width = 38; _appVolText.TextAlignment = TextAlignment.Right; _appVolText.VerticalAlignment = VerticalAlignment.Center;
+        DockPanel.SetDock(_appVolText, Dock.Right);
+        volRow.Children.Add(muteBtn); volRow.Children.Add(_appVolText); volRow.Children.Add(_appVol);
+        volRow.ToolTip = "Volume de l'appli qui joue (ne change pas le volume général)";
+        _appVolRow = volRow;
+        _appVol.ValueChanged += v =>
+        {
+            if (_appVolBusy) return;
+            _appVolDragging = true;
+            _appVolText.Text = $"{Math.Round(v * 100)} %";
+            _appVolIcon.Text = v <= 0.001 ? Icons.VolumeOff : v < 0.5 ? Icons.VolumeDown : Icons.VolumeUp;
+            _appVolCommit.Stop(); _appVolCommit.Start();
+        };
+        _appVolCommit.Tick += (_, _) =>
+        {
+            _appVolCommit.Stop();
+            var src = _host.Media.Source; float val = (float)_appVol.Value;
+            Task.Run(() => AppVolume.Set(src, val)).ContinueWith(_ => Dispatcher.BeginInvoke(() => _appVolDragging = false));
+        };
+        info.Children.Add(volRow);
         var open = Buttons.Filled(Icons.OpenNew, "Ouvrir le lecteur", () => { Close(animated: true); _host.Command("special.toggle music"); }, primary: false);
         open.HorizontalAlignment = HorizontalAlignment.Center;
         open.Margin = new Thickness(0, 18, 0, 0);
@@ -872,6 +903,7 @@ public sealed class DashboardWindow : PanelWindow
     private void Tick()
     {
         var now = DateTime.Now;
+        if (now.Second % 2 == 0) RefreshAppVolume();
         _time.Text = now.ToString(App.Config.Bar.Clock24h ? "HH:mm" : "hh:mm tt", Fr);
         var d = now.ToString("dddd d MMMM yyyy", Fr);
         _date.Text = char.ToUpper(d[0]) + d[1..];
@@ -897,8 +929,30 @@ public sealed class DashboardWindow : PanelWindow
         _ => $"{kbps:0} Ko/s",
     };
 
+    /// <summary>Relit le volume de l'appli qui joue (hors du fil d'interface) et met le curseur a jour.</summary>
+    private void RefreshAppVolume()
+    {
+        if (_appVolRow == null || _appVolDragging) return;
+        var m = _host.Media;
+        if (!m.HasMedia || m.Source.Length == 0) { _appVolRow.Visibility = Visibility.Collapsed; return; }
+        var src = m.Source;
+        Task.Run(() => (AppVolume.Get(src), AppVolume.Muted(src))).ContinueWith(t => Dispatcher.BeginInvoke(() =>
+        {
+            if (_appVolDragging || _appVolRow == null) return;
+            var (vol, muted) = t.Result;
+            _appVolRow.Visibility = vol.HasValue ? Visibility.Visible : Visibility.Collapsed;
+            if (!vol.HasValue) return;
+            _appVolBusy = true;
+            _appVol.Value = vol.Value;
+            _appVolBusy = false;
+            _appVolText.Text = muted ? "muet" : $"{Math.Round(vol.Value * 100)} %";
+            _appVolIcon.Text = muted || vol.Value <= 0.001 ? Icons.VolumeOff : vol.Value < 0.5 ? Icons.VolumeDown : Icons.VolumeUp;
+        }));
+    }
+
     private void UpdateMedia()
     {
+        RefreshAppVolume();
         var m = _host.Media;
         _mTitle.Text = m.HasMedia ? m.Title : "Rien en lecture";
         _mArtist.Text = m.HasMedia ? m.Artist : "Lance de la musique (Spotify, YouTube...)";

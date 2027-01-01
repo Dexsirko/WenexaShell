@@ -27,6 +27,9 @@ Une clé absente garde sa valeur par défaut.
 | `workspaceStyle` | `"dots"` | `dots` (points) ou `numbers` (numéros) |
 | `showActiveWindow` | `true` | Titre de la fenêtre active |
 | `showFavorites` | `true` | Favoris dans la barre |
+| `showOpenApps` | `true` | Applis ouvertes non épinglées après les favoris |
+| `showTray` | `true` | Zone de notification (icônes des applis en arrière-plan) en bas de la barre |
+| `workspaceIcons` | `true` | Icônes des applis dans les pastilles des bureaux |
 | `showVisualizer` | `true` | Visualiseur audio pendant la lecture |
 | `clock24h` | `true` | Horloge sur 24 h |
 
@@ -55,7 +58,7 @@ Une clé absente garde sa valeur par défaut.
 | `opacity.focused` / `opacity.unfocused` | `0.95` / `0.85` | Opacité de la fenêtre active / des autres |
 | `opacity.exclude` | lecteurs vidéo, OBS… | Fenêtres jamais transparentes |
 | `mouseBinds` | `true` | `Win` + clic gauche : déplacer, `Win` + clic droit : redimensionner, `Win` + molette : bureaux |
-| `specials` | music, chat, term, magic | Bureaux spéciaux : `rules` (fenêtres qui y vont d'office) et `exec` (lancé si le bureau est vide) |
+| `specials` | music, chat, term, magic | Bureaux spéciaux : `rules` (fenêtres qui y vont d'office) et `exec` (lancé si le bureau est vide ; `app:Nom` lance l'appli du menu Démarrer de ce nom, ex. `app:Discord`) |
 | `ignore` | `[]` | Fenêtres jamais gérées |
 | `float` | Calculatrice, Gestionnaire des tâches, boîtes de dialogue | Fenêtres laissées flottantes |
 
@@ -118,6 +121,7 @@ La barre d'informations en haut de l'écran (quand la barre principale est sur l
 | `dashboard.showVisualizer` | `true` | Visualiseur sous la musique |
 | `keybindPreset` | `"hyprland"` | `hyprland` ou `wenexa` |
 | `osd` | `true` | Indicateur de volume |
+| `replaceWindowsNotifications` | `true` | Cache les bannières de Windows : seules les notifications du shell s'affichent |
 | `apps.terminal` / `browser` / `explorer` / `editor` | `wt.exe`, défaut, `explorer.exe`, VS Code | Applis des raccourcis |
 | `keybinds` | `{}` | Remplacements du préréglage, voir [RACCOURCIS.md](RACCOURCIS.md) |
 
@@ -136,7 +140,14 @@ Le bouton *Télécharger Papirus* installe le pack Papirus tout seul. Une appli 
 
 Les notifications de Windows s'affichent façon Caelestia (en haut à droite, groupées par appli, glisser pour fermer)
 et restent dans le centre de notifications (`Win + Alt + N`, ou la cloche des réglages rapides).
-Paramètres → Système : *Ne pas déranger* et *Cacher les bannières de Windows* (remises quand tu désactives).
+Par défaut, les bannières de Windows sont cachées pour chaque appli (réglage *Afficher les bannières* de Windows) : seules celles du shell apparaissent.
+Paramètres → Système : *Ne pas déranger* et *Remplacer les notifications de Windows* (désactiver, ou désinstaller le shell, remet les bannières).
+
+## Bureaux
+
+- Une nouvelle fenêtre coupe en deux la tuile sous la souris. Si l'appli refuse d'être aussi petite (Discord, Steam…), la séparation se déplace pour lui laisser la place ; elle ne flotte au centre qu'en dernier recours.
+- Quand le shell redémarre (réglage, mise à jour), chaque fenêtre retrouve son bureau.
+- Un bureau spécial qui se vide (appli rangée dans la zone de notification) se referme tout seul.
 
 ## Jeux et fenêtres agrandies
 

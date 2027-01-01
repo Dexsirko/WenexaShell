@@ -394,7 +394,7 @@ public static partial class AppSkins
         var bak = SpicetifyBackup("xpui.spa", version);
         if (bak == null)
         {
-            Log.Info("Spotify modifie par Spicetify sans sauvegarde d'origine utilisable : habillage du dossier xpui (reinstaller Spotify le remettrait d'origine)");
+            Log.InfoOnce("Spotify modifie par Spicetify sans sauvegarde d'origine utilisable : habillage du dossier xpui (reinstaller Spotify le remettrait d'origine)");
             return PatchResult.NoChange;
         }
         if (SpotifyRunning) return PatchResult.Locked;

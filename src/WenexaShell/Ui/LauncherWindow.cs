@@ -204,6 +204,7 @@ public sealed class LauncherWindow : PanelWindow
 
     private List<Item> Actions() =>
     [
+        ActionItem("fichiers", "Fichiers", "Gestionnaire de fichiers Wenexa (Win + E)", Icons.Folder, () => _host.Command("files.open")),
         ActionItem("fond", "Fonds d'écran", "Images et Wallpaper Engine, en carrousel (et leurs couleurs)  ·  >fond", Icons.Wallpaper, () => Goto(">fond "), keep: true),
         ActionItem("random", "Fond aléatoire", "Un fond au hasard (dossier d'images et Wallpaper Engine)", Icons.Casino, RandomWall, keep: true),
         ActionItem("theme", "Thème de couleurs", "dynamic, mocha, nord, gruvbox, rosepine, tokyonight  ·  >theme", Icons.Palette, () => Goto(">theme "), keep: true),

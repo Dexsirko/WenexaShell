@@ -125,6 +125,25 @@ public static class Dwindle
         return p;
     }
 
+    /// <summary>
+    /// Donne plus de place a une fenetre qui ne peut pas retrecir assez (taille minimale de l'appli) :
+    /// on deplace la coupe la plus proche dans le bon sens, comme si on tirait la separation. Faux si impossible.
+    /// </summary>
+    public static bool Grow(Workspace ws, ManagedWindow w, bool wider, bool taller)
+    {
+        var node = ws.Tree?.Leaves().FirstOrDefault(l => l.Window == w);
+        while (node?.Parent is { } p)
+        {
+            if (p.SideBySide ? wider : taller)
+            {
+                if (p.A == node && p.Ratio < 0.8) { p.Ratio = Math.Min(0.8, p.Ratio + 0.08); return true; }
+                if (p.B == node && p.Ratio > 0.2) { p.Ratio = Math.Max(0.2, p.Ratio - 0.08); return true; }
+            }
+            node = p;
+        }
+        return false;
+    }
+
     /// <summary>Coupe parente de la fenetre et le sens du redimensionnement (pour la souris).</summary>
     public static (DwindleNode? Node, double Sign) Parent(Workspace ws, ManagedWindow w)
     {

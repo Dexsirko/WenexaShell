@@ -489,6 +489,9 @@ public sealed class SettingsWindow : Window
         Row("Style des bureaux", null, Choice(c.Bar.WorkspaceStyle, "bar.workspaceStyle", ("dots", "Points"), ("numbers", "Numéros")));
         Row("Fenêtre active", "Icône et titre de la fenêtre au centre de la barre", Switch(c.Bar.ShowActiveWindow, "bar.showActiveWindow"));
         Row("Favoris", "Tes applis épinglées, avec un point sous celles qui sont ouvertes", Switch(c.Bar.ShowFavorites, "bar.showFavorites"));
+        Row("Applis ouvertes", "Après les favoris : les autres applis ouvertes, avec un point par fenêtre (clic : y aller, clic milieu : fermer, clic droit : menu)", Switch(c.Bar.ShowOpenApps, "bar.showOpenApps"));
+        Row("Zone de notification", "Icônes des applis en arrière-plan (Discord, Steam…) en bas de la barre", Switch(c.Bar.ShowTray, "bar.showTray"));
+        Row("Icônes dans les bureaux", "Chaque bureau montre les applis qui y sont ouvertes, comme Caelestia", Switch(c.Bar.WorkspaceIcons, "bar.workspaceIcons"));
         Row("Visualiseur audio", "Petites barres qui bougent avec la musique", Switch(c.Bar.ShowVisualizer, "bar.showVisualizer"));
         Row("Horloge sur 24 h", null, Switch(c.Bar.Clock24h, "bar.clock24h"));
         Section("Barre d'informations (haut)");
@@ -517,6 +520,7 @@ public sealed class SettingsWindow : Window
         Row("Espace autour", null, Number(wm.GapsOut, 0, 60, 1, "windowManager.gapsOut"));
         Row("Animations", null, Switch(wm.Animations, "windowManager.animations"));
         Row("Le focus suit la souris", "Comme Hyprland : la fenêtre sous la souris devient active", Switch(wm.FocusFollowsMouse, "windowManager.focusFollowsMouse"));
+        Row("Alt + Tab du shell", "Montre les fenêtres de tous les bureaux (avec aperçu) et change de bureau en validant. Les jeux en plein écran gardent l'Alt + Tab de Windows.", Switch(wm.AltTab, "windowManager.altTab"));
         Row("Voile derrière les bureaux spéciaux", "Assombrit le bureau quand Spotify, Discord ou le terminal déroulant s'affichent par-dessus", Switch(wm.DimSpecial, "windowManager.dimSpecial"));
         Row("Gestes à la souris", "Win + clic gauche : déplacer  ·  Win + clic droit : redimensionner  ·  Win + molette : bureaux", Switch(wm.MouseBinds, "windowManager.mouseBinds"));
         Section("Apparence des fenêtres");
@@ -862,6 +866,14 @@ public sealed class SettingsWindow : Window
                 + "En cas de souci, maintiens Échap en ouvrant l'Explorateur, puis retire-le ici.", box);
             _page.Children.Add(status);
         }
+        Row("Fichiers Wenexa", "Gestionnaire de fichiers aux couleurs du shell (Win + E, ou « Fichiers » dans le lanceur) : onglets, aperçus, glisser-déposer, corbeille, menu de Windows via « Plus d'options ».",
+            Buttons.Filled(Icons.Folder, "Ouvrir", () => _host.Command("files.open"), primary: false));
+        Row("Ouvrir les dossiers avec Fichiers Wenexa", "Double-cliquer un dossier ou un lecteur (bureau, raccourcis, autres applis) ouvre Fichiers au lieu de l'Explorateur. Désactiver remet l'Explorateur.",
+            new Toggle(FileManagerDefault.IsSet()).Also(t => t.Changed += v =>
+            {
+                try { FileManagerDefault.Set(v); }
+                catch (Exception ex) { Log.Error("Fichiers par défaut", ex); _host.Notify("Fichiers Wenexa", "Réglage impossible : " + ex.Message); }
+            }));
         Section("Applications");
         bool wt = ThemeSync.TerminalSettingsFiles().Any();
         Row("Terminal Windows", wt ? "Palette « Wenexa » mise à jour avec le thème" : "Terminal Windows introuvable", Switch(ig.Terminal, "integrations.terminal"));
@@ -951,8 +963,8 @@ public sealed class SettingsWindow : Window
         Row("Indicateur de volume", "WenexaShell redémarre", Switch(c.Osd, "osd"));
         Section("Notifications");
         Row("Ne pas déranger", "Les notifications vont dans le centre (Win+Alt+N) sans apparaître à l'écran", new Toggle(_host.Notifications?.DoNotDisturb == true).Also(t => t.Changed += v => { if (_host.Notifications != null) _host.Notifications.DoNotDisturb = v; }));
-        Row("Cacher les bannières de Windows", "Seules les notifications façon Caelestia s'affichent (elles restent dans le centre). Désactiver remet les bannières de Windows.",
-            new Toggle(NotificationFeed.WindowsBannersHidden).Also(t => t.Changed += v => Task.Run(() => NotificationFeed.SetWindowsBanners(!v))));
+        Row("Remplacer les notifications de Windows", "Les bannières de Windows sont cachées pour chaque appli : seules les notifications façon Caelestia s'affichent (elles restent aussi dans le centre de Windows). Désactiver remet les bannières de Windows.",
+            Switch(c.ReplaceWindowsNotifications, "replaceWindowsNotifications"));
         Section("Météo");
         var city = Field.Create(c.Dashboard.WeatherLocation, 220);
         city.LostFocus += (_, _) => Set("dashboard.weatherLocation", city.Text.Trim());

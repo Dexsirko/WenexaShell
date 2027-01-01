@@ -20,6 +20,9 @@ public static class Log
     private static readonly object Gate = new();
 
     public static void Info(string msg) => Write("INFO", msg);
+    private static readonly HashSet<string> Once = [];
+    /// <summary>N'ecrit le message qu'une fois par session (etats qui se repetent a chaque synchronisation).</summary>
+    public static void InfoOnce(string msg) { lock (Once) if (!Once.Add(msg)) return; Write("INFO", msg); }
     public static void Error(string msg, Exception? ex = null) => Write("ERREUR", ex == null ? msg : $"{msg} : {ex}");
 
     private static void Write(string level, string msg)
@@ -57,6 +60,12 @@ public sealed class AppearanceConfig
 public sealed class BarConfig
 {
     public bool Enabled { get; set; } = true;
+    /// <summary>Zone de notification (icones des applis en arriere-plan).</summary>
+    public bool ShowTray { get; set; } = true;
+    /// <summary>Applis ouvertes non epinglees, apres les favoris.</summary>
+    public bool ShowOpenApps { get; set; } = true;
+    /// <summary>Icones des fenetres dans les pastilles des bureaux.</summary>
+    public bool WorkspaceIcons { get; set; } = true;
     /// <summary>left, right, top ou bottom.</summary>
     public string Position { get; set; } = "left";
     public double Size { get; set; } = 44;
@@ -98,6 +107,8 @@ public sealed class WindowManagerConfig
     public int AnimationMs { get; set; } = 320;
     /// <summary>Voile sombre derriere les bureaux speciaux (dim_special de Hyprland).</summary>
     public bool DimSpecial { get; set; } = true;
+    /// <summary>Alt+Tab du shell (fenetres de tous les bureaux, change de bureau) au lieu de celui de Windows.</summary>
+    public bool AltTab { get; set; } = true;
     /// <summary>La fenetre sous la souris prend le focus (follow_mouse de Hyprland).</summary>
     public bool FocusFollowsMouse { get; set; } = true;
     public bool FocusedBorder { get; set; } = true;
@@ -118,7 +129,7 @@ public sealed class WindowManagerConfig
     public Dictionary<string, SpecialConfig> Specials { get; set; } = new(StringComparer.OrdinalIgnoreCase)
     {
         ["music"] = new() { Rules = ["process:Spotify"], Exec = "spotify:" },
-        ["chat"] = new() { Rules = ["process:Discord", "process:Vesktop"], Exec = "%LOCALAPPDATA%\\Discord\\Update.exe --processStart Discord.exe" },
+        ["chat"] = new() { Rules = ["process:Discord", "process:Vesktop"], Exec = "app:Discord" },
         ["term"] = new() { Rules = ["title:WenexaTerm"], Exec = "wt.exe -w wenexa-term --title WenexaTerm --suppressApplicationTitle" },
         ["magic"] = new(),
     };
@@ -209,6 +220,8 @@ public sealed class ShellConfig
     public LauncherConfig Launcher { get; set; } = new();
     public DashboardConfig Dashboard { get; set; } = new();
     public bool Osd { get; set; } = true;
+    /// <summary>Cache les bannieres de Windows : seules les notifications du shell s'affichent (elles restent dans le centre de Windows).</summary>
+    public bool ReplaceWindowsNotifications { get; set; } = true;
     public AppsConfig Apps { get; set; } = new();
     public IntegrationsConfig Integrations { get; set; } = new();
     /// <summary>hyprland (raccourcis par defaut de Hyprland) ou wenexa (facon Caelestia).</summary>
@@ -270,7 +283,7 @@ public sealed class ShellConfig
             k["Win+Q"] = "window.close";
             k["Win+T"] = "app terminal";
             k["Win+W"] = "app browser";
-            k["Win+E"] = "app explorer";
+            k["Win+E"] = "files.open";
             k["Win+C"] = "app editor";
             k["Win+Alt+Space"] = "window.float";
             k["Win+Alt+Left"] = "layout.ratio -0.05";
@@ -294,7 +307,7 @@ public sealed class ShellConfig
             k["Win+C"] = "window.close";
             k["Win+M"] = "special.toggle music";
             k["Win+D"] = "special.toggle chat";
-            k["Win+E"] = "app explorer";
+            k["Win+E"] = "files.open";
             k["Win+B"] = "app browser";
             k["Win+V"] = "window.float";
             k["Win+R"] = "launcher.toggle";

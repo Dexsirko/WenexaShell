@@ -48,6 +48,9 @@ public sealed class WindowManager : IDisposable
         _follow.Tick += (_, _) => FollowMouse();
         _follow.Start();
         for (int i = 1; i <= 10; i++) Workspaces.Add(new Workspace(i, cfg.WindowManager.Layout, cfg.WindowManager.SplitRatio));
+        _restore = LoadPlacements();
+        _placementSave.Tick += (_, _) => { _placementSave.Stop(); SavePlacements(); };
+        Changed += () => { _placementSave.Stop(); _placementSave.Start(); };
         SetMonitors(monitors);
         ApplyConfig(cfg);
     }
@@ -223,15 +226,17 @@ public sealed class WindowManager : IDisposable
         if ((style & Native.WS_CHILD) != 0 || (style & Native.WS_DISABLED) != 0) return false;
         if ((ex & Native.WS_EX_TOOLWINDOW) != 0 && (ex & Native.WS_EX_APPWINDOW) == 0) return false;
         if ((ex & Native.WS_EX_NOACTIVATE) != 0) return false;
-        if (Native.GetWindow(h, Native.GW_OWNER) != IntPtr.Zero && (ex & Native.WS_EX_APPWINDOW) == 0) return false;
         string title = Native.WindowTitle(h);
         uint pid = Native.ProcessId(h);
+        // nos fenetres normales (Parametres, Fichiers) : WPF leur donne un proprietaire cache, on les gere quand meme
+        bool ours = pid == _myPid && (title == "Paramètres de WenexaShell" || title.StartsWith(Ui.Files.FilesWindow.TitlePrefix));
+        if (!ours && Native.GetWindow(h, Native.GW_OWNER) != IntPtr.Zero && (ex & Native.WS_EX_APPWINDOW) == 0) return false;
         // un jeu en plein ecran (Garry's Mod...) appartient a son bureau : il se range quand on en change
         game = pid != _myPid && title.Length > 0 && LooksLikeGame(h, style, ex);
         if (!game && (style & Native.WS_CAPTION) != Native.WS_CAPTION && (style & Native.WS_THICKFRAME) == 0) return false;
         if (title.Length == 0) return false;
         // nos propres fenetres : seuls les Parametres sont geres (sinon ils restent sur tous les bureaux)
-        if (pid == _myPid && title != "Paramètres de WenexaShell") return false;
+        if (pid == _myPid && !ours) return false;
         cls = Native.ClassName(h);
         if (WindowRules.IgnoredClasses.Contains(cls)) return false;
         (process, path) = WindowRules.ProcessOf(pid);
@@ -239,7 +244,7 @@ public sealed class WindowManager : IDisposable
         if (WindowRules.Matches(_cfg.WindowManager.Ignore, process, cls, title)) return false;
         if (Native.IsElevated(pid)) return false; // Windows interdit de deplacer les fenetres administrateur
 
-        floating = game || pid == _myPid || (style & Native.WS_THICKFRAME) == 0
+        floating = game || (pid == _myPid && !title.StartsWith(Ui.Files.FilesWindow.TitlePrefix)) || (style & Native.WS_THICKFRAME) == 0
                    || (style & Native.WS_MAXIMIZEBOX) == 0
                    || (ex & Native.WS_EX_DLGMODALFRAME) != 0
                    || WindowRules.Matches(_cfg.WindowManager.Float, process, cls, title);
@@ -254,6 +259,14 @@ public sealed class WindowManager : IDisposable
         var mon = MonitorOf(h);
         var special = SpecialFor(process, cls, Native.WindowTitle(h));
         var ws = special ?? mon?.Active ?? Workspaces[0];
+        // redemarrage du shell : chaque fenetre retrouve le bureau ou elle etait
+        bool restored = false;
+        if (initial && _restore != null && _restore.TryGetValue(h.ToInt64(), out var saved) && saved.Proc.Equals(process, StringComparison.OrdinalIgnoreCase))
+        {
+            var back = saved.Ws.StartsWith("special:") ? Special(saved.Ws[8..])
+                     : int.TryParse(saved.Ws, out int id) ? Workspaces.FirstOrDefault(x => x.Id == id) : null;
+            if (back != null) { ws = back; special = back.IsSpecial ? back : null; restored = true; }
+        }
         var w = new ManagedWindow { Handle = h, Process = process, ClassName = cls, ExePath = path, Floating = floating, Workspace = ws, Game = game };
         if (game) Log.Info($"{process} : jeu en plein écran, rangé avec le bureau {ws.Id}");
         int at = ws.Focused != null ? ws.Windows.IndexOf(ws.Focused) + 1 : ws.Windows.Count;
@@ -266,6 +279,7 @@ public sealed class WindowManager : IDisposable
             Native.DwmSetWindowAttribute(h, Native.DWMWA_WINDOW_CORNER_PREFERENCE, ref pref, 4);
         }
         if (!initial && Native.GetForegroundWindow() == h) { ws.Focused = w; Focused = w; }
+        if (restored && special == null && !ws.IsVisible) Hide(w);
         if (special != null && !special.IsVisible)
         {
             if (initial || mon == null) Hide(w);
@@ -307,6 +321,12 @@ public sealed class WindowManager : IDisposable
             if (ws.Focused == w) ws.Focused = ws.Windows.Count > 0 ? ws.Windows[Math.Clamp(idx - 1, 0, ws.Windows.Count - 1)] : null;
         }
         if (Focused == w) Focused = null;
+        // bureau special vide (l'appli s'est rangee dans la zone de notification) : on retire le voile
+        if (ws is { IsSpecial: true, Windows.Count: 0, Monitor: { } sm } && sm.Special == ws)
+        {
+            HideSpecial(sm);
+            FocusWindow(sm.Active?.Focused ?? sm.Active?.Windows.FirstOrDefault());
+        }
         Undecorate(w);
         RequestRetile();
         Changed?.Invoke();
@@ -489,7 +509,15 @@ public sealed class WindowManager : IDisposable
                 {
                     if (w.LastTarget is not { } t || _anim.IsAnimating(w.Handle) || !Native.IsWindow(w.Handle)) continue;
                     var vr = Native.VisibleRect(w.Handle);
-                    if (vr.Width <= t.Width + 40 && vr.Height <= t.Height + 40) continue;
+                    bool wide = vr.Width > t.Width + 40, tall = vr.Height > t.Height + 40;
+                    if (!wide && !tall) continue;
+                    // comme Hyprland : elle reste en tuile, on deplace la separation pour lui laisser la place
+                    if (w.FitTries < 8 && Dwindle.Grow(ws, w, wide, tall))
+                    {
+                        w.FitTries++;
+                        changed = true;
+                        continue;
+                    }
                     w.Floating = true;
                     w.AutoFloated = true;
                     var a = AreaFor(ws, m);
@@ -985,6 +1013,43 @@ public sealed class WindowManager : IDisposable
     }
 
     /// <summary>Deplace une fenetre vers un autre bureau (normal ou special).</summary>
+    // ------------------------------------------------------------------ memoire des bureaux (redemarrage du shell)
+
+    private readonly Dictionary<long, (string Ws, string Proc)>? _restore;
+    private readonly DispatcherTimer _placementSave = new() { Interval = TimeSpan.FromSeconds(1) };
+    private static string PlacementFile => System.IO.Path.Combine(Paths.DataDir, "placements.json");
+
+    private static Dictionary<long, (string Ws, string Proc)>? LoadPlacements()
+    {
+        try
+        {
+            var f = new System.IO.FileInfo(PlacementFile);
+            // plus vieux qu'une journee : les fenetres ne sont plus les memes (redemarrage de Windows)
+            if (!f.Exists || DateTime.Now - f.LastWriteTime > TimeSpan.FromHours(24)) return null;
+            var raw = System.Text.Json.JsonSerializer.Deserialize<Dictionary<string, string[]>>(System.IO.File.ReadAllText(f.FullName));
+            if (raw == null) return null;
+            var d = new Dictionary<long, (string, string)>();
+            foreach (var (k, v) in raw)
+                if (long.TryParse(k, out long hw) && v.Length == 2) d[hw] = (v[0], v[1]);
+            return d;
+        }
+        catch { return null; }
+    }
+
+    private void SavePlacements()
+    {
+        try
+        {
+            var d = new Dictionary<string, string[]>();
+            foreach (var w in _windows.Values)
+                if (w.Workspace != null)
+                    d[w.Handle.ToInt64().ToString()] = [w.Workspace.IsSpecial ? "special:" + w.Workspace.Special : w.Workspace.Id.ToString(), w.Process];
+            System.IO.Directory.CreateDirectory(Paths.DataDir);
+            System.IO.File.WriteAllText(PlacementFile, System.Text.Json.JsonSerializer.Serialize(d));
+        }
+        catch (Exception ex) { Log.Error("Memoire des bureaux", ex); }
+    }
+
     private void Transfer(ManagedWindow w, Workspace to)
     {
         var from = w.Workspace;

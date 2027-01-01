@@ -77,6 +77,16 @@ public sealed class TopBarWindow : ShellWindow
         _mediaBox.Children.Insert(_mediaBox.Children.IndexOf(music) + 1, _miniCover);
         _mediaBox.Children.Add(title);
         _mediaBox.Children.Add(_viz);
+        // molette sur la musique : volume de l'appli qui joue (pas le volume general)
+        _mediaBox.Background = System.Windows.Media.Brushes.Transparent;
+        _mediaBox.ToolTip = "Molette : volume de l'appli qui joue";
+        _mediaBox.MouseWheel += (_, e) =>
+        {
+            var src = _host.Media.Source; if (src.Length == 0) return;
+            float step = e.Delta > 0 ? 0.05f : -0.05f;
+            Task.Run(() => { if (AppVolume.Get(src) is float v) AppVolume.Set(src, v + step); });
+            e.Handled = true;
+        };
         _mediaBox.Children.Add(new Border { Width = 8 });
         _mediaBox.Children.Add(prev);
         _mediaBox.Children.Add(play);

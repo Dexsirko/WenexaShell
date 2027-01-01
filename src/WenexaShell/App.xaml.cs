@@ -28,10 +28,25 @@ public partial class App : Application
             return;
         }
 
+        // WenexaShell.exe --restore-integrations : remet Windows, Spotify et Discord d'origine (desinstallation)
+        if (args.Contains("--restore-integrations", StringComparer.OrdinalIgnoreCase))
+        {
+            try { Services.NotificationFeed.SetWindowsBanners(true); } catch { }
+            try { Services.AppSkins.RestoreSpotify(); } catch { }
+            try { Services.AppSkins.RestoreDiscord(); } catch { }
+            try { if (Services.FileManagerDefault.IsSet()) Services.FileManagerDefault.Set(false); } catch { }
+            Shutdown();
+            return;
+        }
+
         // WenexaShell.exe msg <commande> : envoie une commande au shell qui tourne
         if (args.Length >= 2 && args[0].Equals("msg", StringComparison.OrdinalIgnoreCase))
         {
-            if (!ShellHost.SendToRunning(string.Join(' ', args.Skip(1)))) Environment.ExitCode = 1;
+            string cmd = string.Join(' ', args.Skip(1));
+            if (ShellHost.SendToRunning(cmd)) { Shutdown(); return; }
+            // shell arrete : Fichiers peut s'ouvrir seul (dossiers ouverts par defaut avec Fichiers Wenexa)
+            if (Ui.Files.FilesWindow.TryStandalone(cmd)) return;
+            Environment.ExitCode = 1;
             Shutdown();
             return;
         }
