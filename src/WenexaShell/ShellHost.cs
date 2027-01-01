@@ -35,6 +35,8 @@ public sealed class ShellHost : IDisposable
     private NotificationCenter? _notifCenter;
     public NotificationFeed? Notifications { get; private set; }
     private WindowSwitcher? _switcher;
+    private readonly DispatcherTimer _updateTimer = new() { Interval = TimeSpan.FromSeconds(45) };
+    private string? _notifiedUpdate;
     private readonly Dictionary<string, TopBarWindow> _tops = new();
     private readonly DispatcherTimer _edge = new() { Interval = TimeSpan.FromMilliseconds(90) };
     private readonly DispatcherTimer _taskbarGuard = new() { Interval = TimeSpan.FromMilliseconds(250) };
@@ -127,6 +129,19 @@ public sealed class ShellHost : IDisposable
         StartTray();
         _ = ListenPipeAsync(_cts.Token);
         Log.Info("WenexaShell demarre");
+        // mises a jour : premiere verification 45 s apres le demarrage, puis toutes les 6 h
+        _updateTimer.Tick += async (_, _) =>
+        {
+            _updateTimer.Interval = TimeSpan.FromHours(6);
+            if (!App.Config.CheckUpdates) return;
+            if (await Updater.CheckAsync() == null && Updater.UpdateAvailable && Updater.Latest is { } rel && _notifiedUpdate != rel.Tag)
+            {
+                _notifiedUpdate = rel.Tag;
+                Log.Info($"Mise a jour disponible : {rel.Tag} (installee : {Updater.CurrentText})");
+                Notify("Mise à jour disponible", $"WenexaShell {rel.Tag.TrimStart('v')} est disponible (tu as la {Updater.CurrentText}). Paramètres → À propos → Mettre à jour.");
+            }
+        };
+        _updateTimer.Start();
         if (cfg.LoadError != null) Notify("Configuration illisible", "shell.json contient une erreur, valeurs par défaut utilisées : " + cfg.LoadError);
     }
 
@@ -474,6 +489,8 @@ public sealed class ShellHost : IDisposable
                 case "scheme.mode": SetConfigValue("appearance", "mode", arg); break;
                 case "config.open": OpenConfig(); break;
                 case "settings.open": OpenSettings(arg); break;
+                case "update.check": OpenSettings("about"); break;
+                case "update.install": _ = InstallUpdateAsync(); break;
                 case "files.open": Ui.Files.FilesWindow.Open(arg.Length > 0 ? arg : null); break;
                 case "files.new": Ui.Files.FilesWindow.Open(arg.Length > 0 ? arg : null, newWindow: true); break;
 
@@ -508,6 +525,22 @@ public sealed class ShellHost : IDisposable
             }
         }
         catch (Exception ex) { Log.Error($"Commande {line}", ex); }
+    }
+
+    /// <summary>Verifie, telecharge (empreinte verifiee) et installe la derniere version, puis redemarre.</summary>
+    private async Task InstallUpdateAsync()
+    {
+        try
+        {
+            if (!Updater.CanSelfUpdate) { Notify("Mise à jour", "Cette copie ne tourne pas depuis son dossier d'installation : utilise scripts\\install.ps1."); return; }
+            var err = await Updater.CheckAsync();
+            if (err != null) { Notify("Mise à jour", err); return; }
+            if (!Updater.UpdateAvailable || Updater.Latest is not { } rel) { Notify("Mise à jour", $"WenexaShell est à jour ({Updater.CurrentText})."); return; }
+            Notify("Mise à jour", $"Téléchargement de la version {rel.Tag.TrimStart('v')}…");
+            var staging = await Updater.DownloadAsync(rel);
+            Updater.ApplyAndRestart(staging, () => Command("shell.quit"));
+        }
+        catch (Exception ex) { Log.Error("Mise a jour", ex); Notify("Mise à jour", "Échec : " + ex.Message); }
     }
 
     private void OpenSettings(string page)

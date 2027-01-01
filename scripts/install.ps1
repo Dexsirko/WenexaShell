@@ -49,6 +49,19 @@ $ConfigFile = Join-Path $ConfigDir 'shell.json'
 $Exe = Join-Path $InstallDir 'WenexaShell.exe'
 $StartupLnk = Join-Path ([Environment]::GetFolderPath('Startup')) 'WenexaShell.lnk'
 
+# Script voisin (optimize.ps1, uninstall.ps1) : a cote de ce script, ou telecharge depuis GitHub
+# quand ce script a ete lance en une ligne (irm ... | iex), sans dossier.
+function Get-Sibling([string]$name) {
+    if ($PSScriptRoot) {
+        $local = Join-Path $PSScriptRoot $name
+        if (Test-Path $local) { return $local }
+    }
+    $dest = Join-Path $env:LOCALAPPDATA "WenexaShell\scripts\$name"
+    New-Item -ItemType Directory -Force (Split-Path $dest) | Out-Null
+    Invoke-WebRequest "https://raw.githubusercontent.com/Dexsirko/WenexaShell/main/scripts/$name" -OutFile $dest -UseBasicParsing
+    return $dest
+}
+
 function Say($text, $color = 'Gray') { Write-Host $text -ForegroundColor $color }
 function Step($text) { Write-Host ""; Write-Host "==> $text" -ForegroundColor Cyan }
 
@@ -257,10 +270,12 @@ Install-Theme
 if ($Level -ge 2) { Install-Shell -tiling ($Level -ge 3) }
 if ($Level -ge 4) {
     Step "Niveau 4 : optimisations"
-    & (Join-Path $PSScriptRoot 'optimize.ps1') -Apply
+    & (Get-Sibling 'optimize.ps1') -Apply
 }
 
 Set-Content -Path (Join-Path $DataDir 'installed-level.txt') -Value $Level -Encoding ascii
+# garde de quoi desinstaller, meme si ce script a ete lance en une ligne
+try { [void](Get-Sibling 'uninstall.ps1'); [void](Get-Sibling 'optimize.ps1') } catch { }
 
 if ($Level -ge 2 -and -not $NoLaunch) {
     Start-Process $Exe

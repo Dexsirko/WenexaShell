@@ -13,7 +13,7 @@
     <ApplicationIcon>Assets\wenexa.ico</ApplicationIcon>
     <AssemblyName>WenexaShell</AssemblyName>
     <RootNamespace>WenexaShell</RootNamespace>
-    <Version>0.6.1</Version>
+    <Version>0.7.0</Version>
     <Product>WenexaShell</Product>
     <Description>Shell Windows inspire de Caelestia : tuiles, barre, lanceur, tableau de bord.</Description>
     <Platforms>x64</Platforms>
@@ -41,6 +41,7 @@
     <Resource Include="Assets\Fonts\*.otf" />
     <Resource Include="Assets\wenexa.ico" />
     <EmbeddedResource Include="..\..\scripts\terminal.ps1" LogicalName="WenexaShell.terminal.ps1" />
+    <EmbeddedResource Include="..\..\scripts\update.ps1" LogicalName="WenexaShell.update.ps1" />
   </ItemGroup>
 
 </Project>

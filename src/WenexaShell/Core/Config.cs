@@ -222,6 +222,8 @@ public sealed class ShellConfig
     public bool Osd { get; set; } = true;
     /// <summary>Cache les bannieres de Windows : seules les notifications du shell s'affichent (elles restent dans le centre de Windows).</summary>
     public bool ReplaceWindowsNotifications { get; set; } = true;
+    /// <summary>Cherche une nouvelle version sur GitHub au demarrage puis toutes les 6 h (une notification, rien n'est installe sans clic).</summary>
+    public bool CheckUpdates { get; set; } = true;
     public AppsConfig Apps { get; set; } = new();
     public IntegrationsConfig Integrations { get; set; } = new();
     /// <summary>hyprland (raccourcis par defaut de Hyprland) ou wenexa (facon Caelestia).</summary>

@@ -122,6 +122,7 @@ La barre d'informations en haut de l'écran (quand la barre principale est sur l
 | `keybindPreset` | `"hyprland"` | `hyprland` ou `wenexa` |
 | `osd` | `true` | Indicateur de volume |
 | `replaceWindowsNotifications` | `true` | Cache les bannières de Windows : seules les notifications du shell s'affichent |
+| `checkUpdates` | `true` | Cherche une nouvelle version sur GitHub au démarrage puis toutes les 6 h et prévient par une notification (rien ne s'installe sans clic) |
 | `apps.terminal` / `browser` / `explorer` / `editor` | `wt.exe`, défaut, `explorer.exe`, VS Code | Applis des raccourcis |
 | `keybinds` | `{}` | Remplacements du préréglage, voir [RACCOURCIS.md](RACCOURCIS.md) |
 

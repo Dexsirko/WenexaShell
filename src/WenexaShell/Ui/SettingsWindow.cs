@@ -1011,9 +1011,102 @@ public sealed class SettingsWindow : Window
         return t;
     }
 
+    private bool _updating;
+
+    /// <summary>Section « Mises a jour » : verifier, lire les nouveautes, installer en un clic.</summary>
+    private void UpdateSection()
+    {
+        Section("Mises à jour");
+        var status = Kit.Text("", 14, "OnSurface", FontWeights.Medium);
+        status.TextWrapping = TextWrapping.Wrap;
+        var detail = Kit.Text("", 12.5, "OnSurfaceVariant");
+        detail.TextWrapping = TextWrapping.Wrap;
+        detail.Margin = new Thickness(0, 6, 0, 0);
+        var bar = new Track(6) { Margin = new Thickness(0, 10, 0, 0), Visibility = Visibility.Collapsed, IsHitTestVisible = false };
+        var buttons = new StackPanel { Orientation = Orientation.Horizontal, Margin = new Thickness(0, 12, 0, 0) };
+        var card = new StackPanel { Margin = new Thickness(0, 4, 0, 8) };
+        card.Children.Add(status); card.Children.Add(detail); card.Children.Add(bar); card.Children.Add(buttons);
+        var box = Kit.Card(card);
+        box.Margin = new Thickness(0, 4, 0, 10);
+        _page.Children.Add(box);
+
+        void Render(string? error = null)
+        {
+            buttons.Children.Clear();
+            var rel = Updater.Latest;
+            if (error != null)
+            {
+                status.Text = $"Version installée : {Updater.CurrentText}";
+                detail.Text = error;
+            }
+            else if (rel == null)
+            {
+                status.Text = $"Version installée : {Updater.CurrentText}";
+                detail.Text = "Recherche de la dernière version sur GitHub…";
+            }
+            else if (Updater.UpdateAvailable)
+            {
+                status.Text = $"Nouvelle version disponible : {rel.Tag.TrimStart('v')}  (tu as la {Updater.CurrentText})";
+                var notes = Updater.ShortNotes(rel);
+                detail.Text = $"Publiée le {rel.Published:d MMMM yyyy}" + (notes.Length > 0 ? "\n\n" + notes : "");
+                if (Updater.CanSelfUpdate)
+                    buttons.Children.Add(Buttons.Filled(Icons.Download, $"Mettre à jour ({Math.Max(1, rel.Size / 1048576)} Mo)", () => Install(rel)));
+                else
+                    detail.Text += "\n\nCette copie ne tourne pas depuis son dossier d'installation : mets-la à jour avec scripts\\install.ps1.";
+            }
+            else
+            {
+                status.Text = $"WenexaShell est à jour ({Updater.CurrentText})";
+                detail.Text = $"Dernière vérification : {Updater.LastCheck:HH:mm}.";
+            }
+            if (!_updating)
+            {
+                buttons.Children.Add(Buttons.Filled(Icons.Refresh, "Vérifier maintenant", async () =>
+                {
+                    detail.Text = "Recherche de la dernière version sur GitHub…";
+                    Render(await Updater.CheckAsync());
+                }, primary: !Updater.UpdateAvailable));
+                if (rel != null)
+                    buttons.Children.Add(Buttons.Filled(Icons.OpenNew, "Notes de version", () => Launch.Run(rel.PageUrl), primary: false));
+            }
+            foreach (FrameworkElement b in buttons.Children) b.Margin = new Thickness(0, 0, 8, 0);
+        }
+
+        async void Install(Updater.Release rel)
+        {
+            if (_updating) return;
+            _updating = true;
+            buttons.Children.Clear();
+            bar.Visibility = Visibility.Visible; bar.Value = 0;
+            status.Text = $"Téléchargement de la version {rel.Tag.TrimStart('v')}…";
+            detail.Text = "Empreinte SHA-256 vérifiée avant l'installation. Tes réglages sont gardés.";
+            try
+            {
+                var staging = await Updater.DownloadAsync(rel, new Progress<double>(p => { bar.Value = p; status.Text = $"Téléchargement de la version {rel.Tag.TrimStart('v')}… {Math.Round(p * 100)} %"; }));
+                status.Text = "Installation : WenexaShell redémarre dans un instant…";
+                detail.Text = "Tes fenêtres restent ouvertes. Le shell revient tout seul en quelques secondes.";
+                await Task.Delay(900);
+                Updater.ApplyAndRestart(staging, () => _host.Command("shell.quit"));
+            }
+            catch (Exception ex)
+            {
+                Log.Error("Mise a jour", ex);
+                _updating = false;
+                bar.Visibility = Visibility.Collapsed;
+                Render("La mise à jour a échoué : " + ex.Message);
+            }
+        }
+
+        Render();
+        if (!_updating && (Updater.Latest == null || (DateTime.Now - Updater.LastCheck).TotalMinutes > 10))
+            _ = Updater.CheckAsync().ContinueWith(t => Dispatcher.BeginInvoke(() => { if (box.IsLoaded) Render(t.Result); }));
+        Row("Vérifier automatiquement", "Au démarrage puis toutes les 6 heures ; une notification te prévient, rien n'est installé sans ton clic.", Switch(App.Config.CheckUpdates, "checkUpdates"));
+    }
+
     private void About()
     {
         var v = typeof(App).Assembly.GetName().Version;
+        UpdateSection();
         Section("WenexaShell");
         Note($"Version {v?.ToString(3)}  ·  un bureau façon Caelestia / Hyprland pour Windows, écrit en C#.");
         Note("Inspiré de Caelestia Shell (Linux) et de Caelestia Win. Polices Rubik (OFL) et Material Icons (Apache 2.0). Licence MIT.");

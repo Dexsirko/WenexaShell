@@ -68,7 +68,7 @@ if (Test-Path $StartupLnk) { Remove-Item $StartupLnk -Force; Say "Lancement auto
 if (Test-Path $InstallDir) { Remove-Item $InstallDir -Recurse -Force; Say "Programme supprime." }
 
 if (-not $KeepSettings) {
-    $opt = Join-Path $PSScriptRoot 'optimize.ps1'
+    $opt = if ($PSScriptRoot -and (Test-Path (Join-Path $PSScriptRoot 'optimize.ps1'))) { Join-Path $PSScriptRoot 'optimize.ps1' } else { Join-Path $env:LOCALAPPDATA 'WenexaShell\scripts\optimize.ps1' }
     if ((Test-Path (Join-Path $BackupDir 'optimize.json')) -and (Test-Path $opt)) {
         Say "Annulation des optimisations..." Cyan
         & $opt -Undo
