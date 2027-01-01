@@ -58,10 +58,12 @@ public sealed class DashboardWindow : PanelWindow
     // page Media
     private readonly Image _bigCover = new() { Stretch = Stretch.UniformToFill };
     private readonly TextBlock _bigNote = Kit.Icon(Icons.Music, 96, "OnSurfaceVariant");
-    private readonly Image _bigApp = new() { Width = 30, Height = 30 };
-    private readonly Border _bigAppBadge = new() { Width = 48, Height = 48, CornerRadius = new CornerRadius(24), HorizontalAlignment = HorizontalAlignment.Center, VerticalAlignment = VerticalAlignment.Center, Margin = new Thickness(150, 150, 0, 0) };
-    private readonly RadialVisualizer _radial = new(72) { Width = 330, Height = 330, Inner = 220 };
-    private readonly Ring _coverRing = new() { Width = 236, Height = 236, Thickness = 5, Sweep = 360 };
+    private readonly Image _bigApp = new() { Width = 26, Height = 26 };
+    // badge pose sur l'anneau, en bas a droite (45°), avec une bordure couleur du fond qui coupe l'anneau
+    private readonly Border _bigAppBadge = new() { Width = 46, Height = 46, CornerRadius = new CornerRadius(23), BorderThickness = new Thickness(4), HorizontalAlignment = HorizontalAlignment.Center, VerticalAlignment = VerticalAlignment.Center, Margin = new Thickness(166, 166, 0, 0) };
+    private readonly RadialVisualizer _radial = new(96) { Width = 340, Height = 340, Inner = 244 };
+    // progression du morceau : anneau fin colle a la pochette, qui part du haut
+    private readonly Ring _coverRing = new() { Width = 236, Height = 236, Thickness = 4, Sweep = 360, StartAngle = -90, TrackKey = "SurfaceHighest" };
     private readonly TextBlock _bTitle = Kit.Text("", 26, "OnSurface", FontWeights.SemiBold);
     private readonly TextBlock _bArtist = Kit.Text("", 16, "Primary", FontWeights.Medium);
     private readonly TextBlock _bAlbum = Kit.Text("", 13, "OnSurfaceVariant");
@@ -73,7 +75,7 @@ public sealed class DashboardWindow : PanelWindow
     private readonly TextBlock _appVolIcon = Kit.Icon(Icons.VolumeUp, 20, "Primary");
     private readonly TextBlock _appVolText = Kit.Text("", 12, "OnSurfaceVariant");
     private FrameworkElement? _appVolRow;
-    private bool _appVolBusy, _appVolDragging;
+    private bool _appVolBusy, _appVolDragging, _appVolMaster;
     private readonly DispatcherTimer _appVolCommit = new() { Interval = TimeSpan.FromMilliseconds(60) };
     private readonly TextBlock _bPlay = Kit.Icon(Icons.Play, 34, "OnPrimary");
     private readonly RotateTransform _spin = new();
@@ -250,20 +252,27 @@ public sealed class DashboardWindow : PanelWindow
         var discContent = new Grid();
         discContent.Children.Add(_bigNote);
         discContent.Children.Add(_bigCover);
-        var coverDisc = new Border { Width = 210, Height = 210, CornerRadius = new CornerRadius(105), ClipToBounds = true, Child = discContent };
+        var coverDisc = new Border { Width = 220, Height = 220, CornerRadius = new CornerRadius(110), ClipToBounds = true, Child = discContent };
         coverDisc.SetResourceReference(Border.BackgroundProperty, "SurfaceHigh");
-        coverDisc.Clip = new EllipseGeometry(new Point(105, 105), 105, 105);
+        coverDisc.Clip = new EllipseGeometry(new Point(110, 110), 110, 110);
+        // ombre douce sous la pochette (sur un disque separe : le disque qui tourne est decoupe)
+        var shadow = new Border { Width = 220, Height = 220, CornerRadius = new CornerRadius(110), HorizontalAlignment = HorizontalAlignment.Center, VerticalAlignment = VerticalAlignment.Center,
+            Effect = new System.Windows.Media.Effects.DropShadowEffect { BlurRadius = 36, ShadowDepth = 6, Direction = 270, Opacity = 0.55, Color = Colors.Black } };
+        shadow.SetResourceReference(Border.BackgroundProperty, "SurfaceHigh");
         coverDisc.RenderTransformOrigin = new Point(0.5, 0.5);
         coverDisc.RenderTransform = _spin;
         var stage = new Grid { Width = 340, Height = 340, HorizontalAlignment = HorizontalAlignment.Center, VerticalAlignment = VerticalAlignment.Center };
         stage.Children.Add(_radial);
         _coverRing.HorizontalAlignment = HorizontalAlignment.Center; _coverRing.VerticalAlignment = VerticalAlignment.Center;
         stage.Children.Add(_coverRing);
+        stage.Children.Add(shadow);
+        coverDisc.HorizontalAlignment = HorizontalAlignment.Center; coverDisc.VerticalAlignment = VerticalAlignment.Center;
         stage.Children.Add(coverDisc);
         // icone de l'appli qui joue, en badge (ne tourne pas)
         _bigApp.HorizontalAlignment = HorizontalAlignment.Center; _bigApp.VerticalAlignment = VerticalAlignment.Center;
         _bigAppBadge.Child = _bigApp;
         _bigAppBadge.SetResourceReference(Border.BackgroundProperty, "SurfaceContainer");
+        _bigAppBadge.SetResourceReference(Border.BorderBrushProperty, "Surface");
         _bigAppBadge.Visibility = Visibility.Collapsed;
         stage.Children.Add(_bigAppBadge);
         grid.Children.Add(stage);
@@ -296,13 +305,18 @@ public sealed class DashboardWindow : PanelWindow
         controls.Children.Add(prev); controls.Children.Add(play); controls.Children.Add(next);
         info.Children.Add(controls);
         // curseur de volume de l'appli
-        var volRow = new DockPanel { Width = 300, Margin = new Thickness(0, 18, 0, 0), HorizontalAlignment = HorizontalAlignment.Center, Visibility = Visibility.Collapsed };
-        var muteBtn = Kit.Ghost(_appVolIcon, () => { var src = _host.Media.Source; Task.Run(() => AppVolume.ToggleMute(src)).ContinueWith(_ => Dispatcher.BeginInvoke(RefreshAppVolume)); }, "Couper / remettre le son de l'appli", 4);
+        var volRow = new DockPanel { Width = 340, Margin = new Thickness(0, 20, 0, 0), HorizontalAlignment = HorizontalAlignment.Center, Visibility = Visibility.Collapsed };
+        var muteBtn = Kit.Ghost(_appVolIcon, () =>
+        {
+            if (_appVolMaster) { _host.Audio?.ToggleMute(); RefreshAppVolume(); return; }
+            var src = _host.Media.Source;
+            Task.Run(() => AppVolume.ToggleMute(src)).ContinueWith(_ => Dispatcher.BeginInvoke(RefreshAppVolume));
+        }, "Couper / remettre le son", 4);
         DockPanel.SetDock(muteBtn, Dock.Left);
         _appVolText.Width = 38; _appVolText.TextAlignment = TextAlignment.Right; _appVolText.VerticalAlignment = VerticalAlignment.Center;
         DockPanel.SetDock(_appVolText, Dock.Right);
         volRow.Children.Add(muteBtn); volRow.Children.Add(_appVolText); volRow.Children.Add(_appVol);
-        volRow.ToolTip = "Volume de l'appli qui joue (ne change pas le volume général)";
+
         _appVolRow = volRow;
         _appVol.ValueChanged += v =>
         {
@@ -315,7 +329,9 @@ public sealed class DashboardWindow : PanelWindow
         _appVolCommit.Tick += (_, _) =>
         {
             _appVolCommit.Stop();
-            var src = _host.Media.Source; float val = (float)_appVol.Value;
+            float val = (float)_appVol.Value;
+            if (_appVolMaster && _host.Audio is { } a) { a.Change(val - a.Volume); _appVolDragging = false; return; }
+            var src = _host.Media.Source;
             Task.Run(() => AppVolume.Set(src, val)).ContinueWith(_ => Dispatcher.BeginInvoke(() => _appVolDragging = false));
         };
         info.Children.Add(volRow);
@@ -936,17 +952,21 @@ public sealed class DashboardWindow : PanelWindow
         var m = _host.Media;
         if (!m.HasMedia || m.Source.Length == 0) { _appVolRow.Visibility = Visibility.Collapsed; return; }
         var src = m.Source;
-        Task.Run(() => (AppVolume.Get(src), AppVolume.Muted(src))).ContinueWith(t => Dispatcher.BeginInvoke(() =>
+        Task.Run(() => AppVolume.Get(src)).ContinueWith(t => Dispatcher.BeginInvoke(() =>
         {
             if (_appVolDragging || _appVolRow == null) return;
-            var (vol, muted) = t.Result;
-            _appVolRow.Visibility = vol.HasValue ? Visibility.Visible : Visibility.Collapsed;
-            if (!vol.HasValue) return;
+            // l'appli n'a pas encore joue de son depuis son lancement : pas de session audio, on regle le volume general
+            _appVolMaster = t.Result == null;
+            float vol = t.Result?.Volume ?? _host.Audio?.Volume ?? 0;
+            bool muted = t.Result?.Muted ?? _host.Audio?.Muted ?? false;
+            _appVolRow.Visibility = Visibility.Visible;
+            _appVolRow.ToolTip = _appVolMaster ? "Volume général (le volume de l'appli sera réglable dès qu'elle jouera du son)"
+                                               : $"Volume de {(m.SourceName.Length > 0 ? m.SourceName : "l'appli")} (ne change pas le volume général)";
             _appVolBusy = true;
-            _appVol.Value = vol.Value;
+            _appVol.Value = vol;
             _appVolBusy = false;
-            _appVolText.Text = muted ? "muet" : $"{Math.Round(vol.Value * 100)} %";
-            _appVolIcon.Text = muted || vol.Value <= 0.001 ? Icons.VolumeOff : vol.Value < 0.5 ? Icons.VolumeDown : Icons.VolumeUp;
+            _appVolText.Text = muted ? "muet" : $"{Math.Round(vol * 100)} %";
+            _appVolIcon.Text = muted || vol <= 0.001 ? Icons.VolumeOff : vol < 0.5 ? Icons.VolumeDown : Icons.VolumeUp;
         }));
     }
 

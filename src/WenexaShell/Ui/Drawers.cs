@@ -84,7 +84,7 @@ public sealed class TopBarWindow : ShellWindow
         {
             var src = _host.Media.Source; if (src.Length == 0) return;
             float step = e.Delta > 0 ? 0.05f : -0.05f;
-            Task.Run(() => { if (AppVolume.Get(src) is float v) AppVolume.Set(src, v + step); });
+            Task.Run(() => { if (AppVolume.Get(src) is { } v) AppVolume.Set(src, v.Volume + step); else Application.Current.Dispatcher.BeginInvoke(() => _host.Audio?.Change(step)); });
             e.Handled = true;
         };
         _mediaBox.Children.Add(new Border { Width = 8 });

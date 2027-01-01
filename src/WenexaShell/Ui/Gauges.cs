@@ -14,6 +14,8 @@ public sealed class Ring : FrameworkElement
     public string TrackKey { get; set; } = "SurfaceHigh";
     /// <summary>Ouverture de l'arc en degres (360 = cercle complet, 270 = jauge facon compteur).</summary>
     public double Sweep { get; set; } = 270;
+    /// <summary>Angle de depart en degres (0 = a droite, -90 = en haut) ; par defaut le trou de l'arc est en bas.</summary>
+    public double? StartAngle { get; set; }
 
     public double Value
     {
@@ -43,7 +45,7 @@ public sealed class Ring : FrameworkElement
         if (size <= 0) return;
         var c = new Point(ActualWidth / 2, ActualHeight / 2);
         double r = size / 2 - Thickness / 2;
-        double start = 90 + (360 - Sweep) / 2; // le trou de l'arc en bas
+        double start = StartAngle ?? 90 + (360 - Sweep) / 2; // le trou de l'arc en bas
         var track = TryFindResource(TrackKey) as Brush ?? Brushes.Gray;
         var fill = TryFindResource(BrushKey) as Brush ?? Brushes.White;
         var penT = new Pen(track, Thickness) { StartLineCap = PenLineCap.Round, EndLineCap = PenLineCap.Round };
@@ -55,6 +57,7 @@ public sealed class Ring : FrameworkElement
     private static void DrawArc(DrawingContext dc, Pen pen, Point c, double r, double startDeg, double sweepDeg)
     {
         if (sweepDeg >= 359.9) { dc.DrawEllipse(null, pen, c, r, r); return; }
+        if (sweepDeg >= 359.0) sweepDeg = 359.0;
         Point P(double deg) { double a = deg * Math.PI / 180; return new Point(c.X + r * Math.Cos(a), c.Y + r * Math.Sin(a)); }
         var g = new StreamGeometry();
         using (var ctx = g.Open())
@@ -88,6 +91,7 @@ public sealed class RadialVisualizer : FrameworkElement
         if (_running) return;
         _running = true;
         AudioSpectrum.Acquire();
+        CompositionTarget.Rendering -= OnFrame;
         CompositionTarget.Rendering += OnFrame;
     }
 
@@ -95,14 +99,20 @@ public sealed class RadialVisualizer : FrameworkElement
     {
         if (!_running) return;
         _running = false;
-        CompositionTarget.Rendering -= OnFrame;
         AudioSpectrum.Release();
-        Array.Clear(_shown);
-        InvalidateVisual();
+        // les barres retombent en douceur (OnFrame se desabonne quand tout est a zero)
     }
 
     private void OnFrame(object? sender, EventArgs e)
     {
+        if (!_running)
+        {
+            bool any = false;
+            for (int i = 0; i < _bars; i++) { _shown[i] *= 0.82f; if (_shown[i] > 0.01f) any = true; else _shown[i] = 0; }
+            if (!any) CompositionTarget.Rendering -= OnFrame;
+            InvalidateVisual();
+            return;
+        }
         var lv = AudioSpectrum.Levels;
         int half = _bars / 2;
         int per = Math.Max(1, AudioSpectrum.Bands / half);
@@ -121,15 +131,18 @@ public sealed class RadialVisualizer : FrameworkElement
     {
         double size = Math.Min(ActualWidth, ActualHeight);
         if (size <= 0) return;
-        var brush = TryFindResource("Primary") as Brush ?? Brushes.White;
+        var color = (TryFindResource("Primary") as SolidColorBrush)?.Color ?? Colors.White;
         var c = new Point(ActualWidth / 2, ActualHeight / 2);
-        double r0 = Inner / 2 + 6, maxLen = size / 2 - r0 - 2;
-        double bw = Math.Max(2, 2 * Math.PI * r0 / _bars * 0.45);
-        var pen = new Pen(brush, bw) { StartLineCap = PenLineCap.Round, EndLineCap = PenLineCap.Round };
+        double r0 = Inner / 2 + 4, maxLen = size / 2 - r0 - 2;
+        double bw = Math.Max(2, 2 * Math.PI * r0 / _bars * 0.42);
         for (int i = 0; i < _bars; i++)
         {
+            float v = _shown[i];
+            if (v < 0.03f) continue; // au repos : rien (pas de couronne de points)
+            var pen = new Pen(new SolidColorBrush(Color.FromArgb((byte)(90 + 165 * Math.Min(1, v * 1.4)), color.R, color.G, color.B)), bw)
+                { StartLineCap = PenLineCap.Round, EndLineCap = PenLineCap.Round };
             double a = (i / (double)_bars) * 2 * Math.PI - Math.PI / 2;
-            double len = Math.Max(1.5, maxLen * _shown[i]);
+            double len = Math.Max(bw, maxLen * v);
             var p1 = new Point(c.X + r0 * Math.Cos(a), c.Y + r0 * Math.Sin(a));
             var p2 = new Point(c.X + (r0 + len) * Math.Cos(a), c.Y + (r0 + len) * Math.Sin(a));
             dc.DrawLine(pen, p1, p2);

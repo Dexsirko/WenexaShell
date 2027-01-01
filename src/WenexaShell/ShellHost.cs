@@ -411,6 +411,16 @@ public sealed class ShellHost : IDisposable
                 case "launcher.toggle": CloseOthers(_launcher); _launcher?.Toggle(CurrentMonitor()); break;
                 case "launcher.open": CloseOthers(_launcher); _launcher?.OpenWith(CurrentMonitor(), arg); break;
                 case "dashboard.toggle": CloseOthers(_dashboard); _dashboard?.Toggle(CurrentMonitor()); break;
+                case "dashboard.open":
+                    // dashboard.open [tableau|media|perf|meteo] : ouvre le tableau de bord sur un onglet
+                    CloseOthers(_dashboard);
+                    if (_dashboard != null)
+                    {
+                        if (!_dashboard.IsOpen) _dashboard.Toggle(CurrentMonitor());
+                        int tab = arg.ToLowerInvariant() switch { "media" or "média" or "musique" => 1, "perf" or "performances" => 2, "meteo" or "météo" => 3, _ => 0 };
+                        _dashboard.ShowTab(tab);
+                    }
+                    break;
                 case "session.toggle": CloseOthers(_session); _session?.Toggle(CurrentMonitor()); break;
                 case "controlcenter.toggle":
                     CloseOthers(_control);
